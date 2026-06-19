@@ -1,12 +1,12 @@
 {
     "name": "Java",
-    "dockerFile": "Dockerfile",
+    "dockerFile": "../Dockerfile",
     "context": "..",
     "runArgs": [
         "--rm",
-        "--name", "maven",
-        "--network", "ip6net"
+        "--name", "maven"
     ],
+    "remoteUser": "vscode",
     "customizations": {
         "vscode": {
             "extensions": [

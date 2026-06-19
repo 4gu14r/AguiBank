@@ -1,0 +1,27 @@
+services:
+  aguibank:
+    build: .
+    container_name: aguibank-server
+    ports:
+      - "${SERVER_SSL_PORT:-8443}:8443"
+    env_file:
+      - .env
+    environment:
+      SERVER_SSL_KEY_STORE: /app/ssl/aguibank-keystore.p12
+    volumes:
+      - ./ssl:/app/ssl:ro
+    networks:
+      - aguibank-net
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+
+networks:
+  aguibank-net:
+    driver: bridge

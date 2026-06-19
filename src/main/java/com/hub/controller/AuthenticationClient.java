@@ -11,67 +11,58 @@ import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.hub.model.Cliente;
+import com.hub.model.SessaoCliente;
 
 @Component
 public class AuthenticationClient {
-    
+
     @Value("${supabase.url}")
     private String supabaseUrl;
 
     @Value("${supabase.apiKey}")
     private String supabaseApiKey;
 
+    private final ObjectMapper mapper = new ObjectMapper();
+
     /**
-     * Realiza a autenticação chamando a API do Supabase.
-     * @param email Email informado pelo usuário.
-     * @param senha Senha informada pelo usuário.
+     * Autentica o usuário via Supabase e preenche a sessão isolada da conexão.
+     * Não usa mais o Singleton Cliente para permitir múltiplos usuários simultâneos.
+     *
+     * @param email   Email do usuário.
+     * @param senha   Senha do usuário.
+     * @param sessao  Sessão isolada da conexão atual (por ClientHandler).
+     * @return true se autenticado com sucesso.
      */
-
-    public Boolean autenticar(String email, String senha) {
-        try {            
-    
+    public boolean autenticar(String email, String senha, SessaoCliente sessao) {
+        try {
             String url = supabaseUrl + "/auth/v1/token?grant_type=password";
-            String requestBody = "{\"email\":\"" + email + "\", \"password\":\"" + senha + "\"}";
+            String body = String.format("{\"email\":\"%s\", \"password\":\"%s\"}", email, senha);
 
-            // Cria a requisição HTTP POST.
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(url))
                     .header("apikey", supabaseApiKey)
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(requestBody))
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
                     .build();
 
-            // Cria o cliente HTTP e envia a requisição.
-            HttpClient client = HttpClient.newHttpClient();
-            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = HttpClient.newHttpClient()
+                    .send(request, HttpResponse.BodyHandlers.ofString());
 
-            int statusCode = response.statusCode();
-            if (statusCode == 200) {
-                System.out.println("Login realizado com sucesso!");
-                
-                // Parsear a resposta JSON
-                ObjectMapper mapper = new ObjectMapper();
-                JsonNode jsonResponse = mapper.readTree(response.body());
-                String accessToken = jsonResponse.get("access_token").asText();
-                String refreshToken = jsonResponse.get("refresh_token").asText();
-                JsonNode userNode = jsonResponse.get("user");
-                String userId = userNode.get("id").asText();
-
-                // Armazenar a sessão no Cliente (Singleton)
-                Cliente.getInstance().setSessao(userId, accessToken, refreshToken);
+            if (response.statusCode() == 200) {
+                JsonNode json = mapper.readTree(response.body());
+                sessao.iniciarSessao(
+                        json.get("user").get("id").asText(),
+                        json.get("access_token").asText(),
+                        json.get("refresh_token").asText()
+                );
                 return true;
-
-            } else {
-                System.out.println("Erro ao realizar login. Código de status: " + statusCode);
-                System.out.println("Resposta: " + response.body());
-                return false;
             }
-            
+
+            return false;
+
         } catch (IOException | InterruptedException e) {
-            e.printStackTrace();
+            Thread.currentThread().interrupt();
             return false;
         }
     }
-
 }

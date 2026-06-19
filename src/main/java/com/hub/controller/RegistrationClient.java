@@ -16,59 +16,66 @@ import com.hub.service.ContaBancariaService;
 
 @Component
 public class RegistrationClient {
-    @Value("${supabase.url}")
+
+    @Value("${SUPABASE_URL}")
     private String supabaseUrl;
 
-    @Value("${supabase.apiKey}")
+    @Value("${SUPABASE_API_KEY}")
     private String supabaseApiKey;
-   
+
     @Autowired
     private ContaBancariaService contaBancariaService;
 
+    private final ObjectMapper mapper = new ObjectMapper();
 
     /**
-     * Realiza o registro do usuário chamando a API do Supabase.
-     * 
-     * @param email Email informado pelo usuário.
-     * @param senha Senha informada pelo usuário.
-     * @param nome  Nome do usuário, que ficará em displayName.
+     * Registra um novo usuário no Supabase e cria sua conta bancária.
+     *
+     * @param email Email do usuário.
+     * @param senha Senha do usuário.
+     * @param nome  Nome de exibição.
+     * @return Mensagem de resultado para enviar ao terminal do usuário.
      */
-
-    public void registrarUsuario(String email, String senha, String nome) {
-
+    public String registrarUsuario(String email, String senha, String nome) {
         try {
             String url = supabaseUrl + "/auth/v1/signup";
-
-            String requestBody = "{\"email\":\"" + email + "\", \"password\":\"" + senha
-                    + "\", \"data\":{\"displayName\":\"" + nome + "\"}}";
+            
+            // Ajustado para o padrão correto das novas chaves: user_metadata e display_name
+            String body = String.format(
+                    "{\"email\":\"%s\", \"password\":\"%s\", \"user_metadata\":{\"display_name\":\"%s\"}}",
+                    email, senha, nome
+            );
 
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(url))
-                    .header("apikey", supabaseApiKey)
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(requestBody))
+                    // 1. Mantém o apikey
+                    .header("apikey", supabaseApiKey)
+                    // 2. OBRIGATÓRIO NAS NOVAS CHAVES: Enviar a chave também como Bearer Token
+                    .header("Authorization", "Bearer " + supabaseApiKey)
+                    // 3. OBRIGATÓRIO: Identificar o cliente para a API do Supabase
+                    .header("X-Client-Info", "supabase-java")
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
                     .build();
 
-            HttpClient client = HttpClient.newHttpClient();
-            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = HttpClient.newHttpClient()
+                    .send(request, HttpResponse.BodyHandlers.ofString());
 
-            int statusCode = response.statusCode();
-            if (statusCode == 200 || statusCode == 201) {
-                System.out.println("Cadastro realizado com sucesso!");
-                System.out.println("Resposta: " + response.body());
-
-                ObjectMapper mapper = new ObjectMapper();
+            int status = response.statusCode();
+            if (status == 200 || status == 201) {
                 JsonNode root = mapper.readTree(response.body());
                 String userId = root.path("user").path("id").asText();
-
                 contaBancariaService.criarContaParaUsuario(userId);
-                System.out.println("Registro de conta bancária criado para o usuário com id: " + userId);
+                return "✓ Cadastro realizado com sucesso! Já pode fazer login.";
             } else {
-                System.out.println("Erro ao realizar cadastro. Código de status: " + statusCode);
-                System.out.println("Resposta: " + response.body());
+                // Adicionado um print temporário no log do docker para você ver o motivo exato se falhar
+                System.out.println("DEBUG SUPABASE RESPOSTA: " + response.body());
+                return "✗ Erro no cadastro (status " + status + "). Verifique os dados e tente novamente.";
             }
+
         } catch (IOException | InterruptedException e) {
-            e.printStackTrace();
+            Thread.currentThread().interrupt();
+            return "✗ Erro de conexão ao realizar cadastro.";
         }
     }
 }
