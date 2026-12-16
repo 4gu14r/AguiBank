@@ -18,10 +18,15 @@ if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
 }
 
 if (!process.stdin.isTTY || !process.stdout.isTTY || typeof process.stdin.setRawMode !== 'function') {
-  process.stderr.write('FinTerm requires an interactive terminal (TTY).\n');
+  process.stderr.write([
+    'FinTerm TUI needs an interactive terminal with raw keyboard input (TTY).',
+    'Run it directly in CMD, PowerShell, Windows Terminal, or a compatible Unix terminal.',
+    'Do not pipe or redirect terminal input/output.',
+    'For restricted consoles, connect with the basic OpenSSL mode instead.',
+    '',
+  ].join(String.fromCharCode(10)));
   process.exit(2);
 }
-
 const ESC = String.fromCharCode(27);
 const socket = tls.connect({
   host,
@@ -33,6 +38,7 @@ const socket = tls.connect({
 
 let connected = false;
 let closing = false;
+let rawModeEnabled = false;
 
 function terminalSizeResponse() {
   const columns = Math.max(20, Math.min(500, process.stdout.columns || 80));
@@ -45,8 +51,13 @@ function restoreTerminal() {
   closing = true;
   process.stdout.off('resize', sendTerminalSize);
   process.stdin.off('data', forwardInput);
-  if (process.stdin.isTTY) {
-    process.stdin.setRawMode(false);
+  if (rawModeEnabled && process.stdin.isTTY) {
+    try {
+      process.stdin.setRawMode(false);
+    } catch {
+      // The console may have closed while the session was shutting down.
+    }
+    rawModeEnabled = false;
     process.stdin.pause();
     process.stdout.write(`${ESC}[?25h`);
   }
@@ -63,7 +74,19 @@ function forwardInput(data) {
 
 socket.once('secureConnect', () => {
   connected = true;
-  process.stdin.setRawMode(true);
+  try {
+    process.stdin.setRawMode(true);
+    rawModeEnabled = true;
+  } catch (error) {
+    process.stderr.write(
+      `\r\nFinTerm could not enable raw keyboard input in this console: ${error.message}\r\n` +
+      'Use a VT-compatible terminal (for example, CMD inside Windows Terminal) or the basic OpenSSL mode.\r\n',
+    );
+    process.exitCode = 2;
+    socket.destroy();
+    restoreTerminal();
+    return;
+  }
   process.stdin.resume();
   process.stdin.on('data', forwardInput);
   process.stdout.on('resize', sendTerminalSize);

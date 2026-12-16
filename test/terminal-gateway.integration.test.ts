@@ -172,11 +172,37 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
       3_000,
       'F2 to switch from login to registration',
     );
+    assert.match(
+      terminalOutput,
+      new RegExp(`${ESC}\\[\\d+;1H${ESC}\\[2K`),
+      'subsequent TUI redraws should update changed rows instead of clearing the whole screen',
+    );
     client.write('\u001bOQ');
     await waitUntil(
       () => terminalOutput.split('Entrar na Sua Conta').length > 2,
       3_000,
       'F2 to switch back to login',
+    );
+    assert.equal(
+      terminalOutput.split(`${ESC}[2J${ESC}[H`).length - 1,
+      1,
+      'the TUI should clear the full screen only on its first paint',
+    );
+    const outputBeforeTyping = terminalOutput.length;
+    client.write('j');
+    await waitUntil(
+      () => /E-mail:\s+j_/.test(terminalOutput.slice(outputBeforeTyping)),
+      3_000,
+      'login field to redraw after one typed character',
+    );
+    const oneKeyOutput = terminalOutput.slice(outputBeforeTyping);
+    assert.ok(
+      oneKeyOutput.length < 500,
+      `one keypress should send only a small changed-row update, got ${oneKeyOutput.length} characters`,
+    );
+    assert.ok(
+      !oneKeyOutput.includes(`${ESC}[2J`),
+      'typing one character should not clear the entire TUI',
     );
     assert.equal(Buffer.from(terminalOutput, 'utf8').some((byte) => byte > 0x7f), false, 'TUI output should be ASCII-safe');
 
@@ -217,6 +243,7 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
     });
 
     let opensslOutput = '';
+    const clearScreen = `${ESC}[2J${ESC}[H`;
     opensslClient.stdout?.setEncoding('utf8');
     opensslClient.stderr?.setEncoding('utf8');
     opensslClient.stdout?.on('data', (chunk: string) => {
@@ -230,6 +257,10 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
       () => opensslOutput.includes('FINTERM | BASIC TLS MODE'),
       5_000,
       'OpenSSL basic-mode welcome prompt',
+    );    const bannerIndex = opensslOutput.indexOf('FINTERM | BASIC TLS MODE');
+    assert.ok(
+      opensslOutput.lastIndexOf(clearScreen, bannerIndex) >= 0,
+      'the OpenSSL terminal should be cleared when a session starts',
     );
 
     const email = `openssl-mode-${Date.now()}@example.test`;
@@ -239,12 +270,22 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
       10_000,
       'OpenSSL registration response',
     );
+    const registrationIndex = opensslOutput.indexOf('Conta criada e conectado');
+    assert.ok(
+      opensslOutput.lastIndexOf(clearScreen, registrationIndex) >= 0,
+      'each OpenSSL command response should clear the terminal before showing its result',
+    );
 
     opensslClient.stdin?.write('dashboard\r\n');
     await waitUntil(
       () => opensslOutput.includes('RESUMO FINANCEIRO') && opensslOutput.includes('Carteira Principal'),
       10_000,
       'OpenSSL dashboard report',
+    );
+    const dashboardIndex = opensslOutput.indexOf('RESUMO FINANCEIRO');
+    assert.ok(
+      opensslOutput.lastIndexOf(clearScreen, dashboardIndex) >= 0,
+      'dashboard output should also start with a screen clear',
     );
 
     opensslClient.stdin?.write('help\r\n');

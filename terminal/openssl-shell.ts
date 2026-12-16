@@ -109,12 +109,12 @@ export function attachOpenSslShell(socket: TLSSocket, apiBaseUrl: string): void 
   const send = (content: string) => {
     if (socket.destroyed) return;
     const terminalOutput = content.replace(/\r?\n/g, '\r\n');
-    socket.write(`${terminalOutput}\r\n\r\n${PROMPT}`);
+    socket.write(`${CLEAR_SCREEN}${terminalOutput}\r\n\r\n${PROMPT}`);
   };
 
   const closeShell = (message: string) => {
     if (socket.destroyed) return;
-    socket.end(`${message}\r\n`);
+    socket.end(`${CLEAR_SCREEN}${message}\r\n`);
   };
 
   const request = async <T>(
@@ -279,7 +279,7 @@ export function attachOpenSslShell(socket: TLSSocket, apiBaseUrl: string): void 
     }
   };
 
-  socket.write(BANNER);
+  socket.write(`${CLEAR_SCREEN}${BANNER}`);
 
   socket.on('data', (chunk) => {
     inputBuffer += chunk.toString('utf8');
@@ -318,6 +318,7 @@ export function attachOpenSslShell(socket: TLSSocket, apiBaseUrl: string): void 
   });
 }
 
+const CLEAR_SCREEN = '\x1b[2J\x1b[H';
 const PROMPT = 'finterm> ';
 
 const BANNER = [

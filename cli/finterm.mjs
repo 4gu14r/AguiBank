@@ -149,6 +149,10 @@ function joinPanels(panels, widths, gap = 2) {
   return lines.join('\n');
 }
 
+let previousScreen = null;
+let previousScreenWidth = 0;
+let previousScreenHeight = 0;
+
 function writeScreen(output, width, height, center = false) {
   const screenWidth = Math.max(20, width);
   const screenHeight = Math.max(8, height);
@@ -173,9 +177,27 @@ function writeScreen(output, width, height, center = false) {
     lines = [...body, ...Array(fill).fill(''), ...footer];
   }
 
-  process.stdout.write(ANSI.clear + lines.slice(0, screenHeight).join('\n'));
-}
+  const frame = lines.slice(0, screenHeight);
+  const fullRedraw =
+    previousScreen === null ||
+    previousScreenWidth !== screenWidth ||
+    previousScreenHeight !== screenHeight;
 
+  if (fullRedraw) {
+    process.stdout.write(ANSI.clear + frame.join('\n'));
+  } else {
+    const updates = [];
+    for (let row = 0; row < screenHeight; row += 1) {
+      if (frame[row] === previousScreen[row]) continue;
+      updates.push(`\x1b[${row + 1};1H\x1b[2K${frame[row]}`);
+    }
+    if (updates.length > 0) process.stdout.write(updates.join(''));
+  }
+
+  previousScreen = frame;
+  previousScreenWidth = screenWidth;
+  previousScreenHeight = screenHeight;
+}
 // --- One-shot CLI mode ---
 async function runCliArgs(args) {
   const cmd = args[0];

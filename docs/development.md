@@ -54,6 +54,15 @@ O OpenSSL não envia essa resposta. Quando ela não aparece, o gateway seleciona
 
 Não é necessário enviar um cabeçalho privado, JSON handshake ou prefixo especial no modo básico.
 
+### Compatibilidade de terminais
+
+O cliente interativo depende de um terminal real (TTY), entrada em modo raw e suporte a sequências ANSI/VT. Isso inclui terminais modernos em Windows, macOS e Linux, como Windows Terminal com CMD ou PowerShell, consoles compatíveis, WSL, GNOME Terminal, Konsole e iTerm2.
+
+Não existe uma TUI de tela cheia que possa garantir o mesmo comportamento em **todo** shell, console legado, saída redirecionada ou painel de terminal de IDE. O shell (CMD, PowerShell, Bash) e o emulador de terminal são camadas diferentes. Quando o ambiente não fornece TTY, entrada raw ou ANSI/VT, o usuário deve usar o modo básico OpenSSL, que é orientado a linhas e muito mais tolerante.
+
+Os comandos de download e inicialização do cliente Windows são documentados separadamente para PowerShell e CMD em [Guia do Usuário](user-guide.md).
+
+
 ## 2. Requisitos
 
 | Dependência | Versão / finalidade |
@@ -300,6 +309,7 @@ AguiBank/
 
 - **connect.mjs** abre a conexão TLS, encaminha teclado e saída e informa o tamanho do terminal.
 - **finterm.mjs** desenha a TUI e implementa login, cadastro, formulários, seleção e atalhos.
+- O renderizador conserva o último quadro e envia somente as linhas que mudaram; ele faz um redesenho completo apenas na primeira pintura ou quando o tamanho do terminal muda. Isso reduz o volume de tráfego da TUI em conexões remotas, embora a latência de rede continue existindo.
 - A TUI mantém uma sessão local em **~/.finterm-session.json** no computador cliente. O JWT tem validade de até 72 horas.
 - No servidor, a sessão interativa usa uma ponte PTY isolada por conexão.
 

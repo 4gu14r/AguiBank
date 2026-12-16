@@ -25,7 +25,7 @@ Com ele, você pode consultar o saldo total e o resumo do mês, organizar contas
 | **Básico / OpenSSL** | Conecte com o OpenSSL e digite comandos de texto. | Acesso rápido, terminais simples e automações. |
 | **Interativo / TUI** | Uma interface de tela cheia com painéis, formulários, atalhos e atualização de dados. | Uso diário e navegação visual pelo terminal. |
 
-Os dois modos usam o mesmo servidor, a mesma autenticação e os mesmos dados. A interface interativa no Windows usa apenas um pequeno arquivo cliente: **não é necessário clonar o projeto nem instalar as dependências do repositório no computador do usuário.**
+Os dois modos usam o mesmo servidor, a mesma autenticação e os mesmos dados. A interface interativa no Windows usa apenas um pequeno arquivo cliente: **não é necessário clonar o projeto nem instalar as dependências do repositório no computador do usuário.** O cliente pode ser iniciado pelo PowerShell ou pelo CMD em um terminal com suporte a ANSI/VT. A TUI atualiza somente as linhas alteradas para reduzir o tráfego em conexões remotas.
 
 ## 🚀 Quero usar o FinTerm
 
