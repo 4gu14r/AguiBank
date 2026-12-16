@@ -9,8 +9,8 @@ import tls, { type TLSSocket } from 'node:tls';
 import test from 'node:test';
 
 const ESC = String.fromCharCode(27);
-const SIZE_QUERY_PATTERN = new RegExp(`${ESC}\\\\[18t`, 'g');
-const ANSI_PATTERN = new RegExp(`${ESC}\\\\[[0-?]*[ -/]*[@-~]`, 'g');
+const SIZE_QUERY_PATTERN = new RegExp(`${ESC}\\[18t`, 'g');
+const ANSI_PATTERN = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]`, 'g');
 
 async function reservePort(): Promise<number> {
   const listener = net.createServer();
