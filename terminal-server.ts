@@ -316,11 +316,16 @@ const terminalServer = tls.createServer(
       }
 
       const sizeResponsePrefix = `${ESC}[8;`;
-      const possiblePartialSizeResponse =
-        sizeResponsePrefix.startsWith(negotiationBuffer) ||
-        negotiationBuffer.endsWith(sizeResponsePrefix);
+      const partialPrefixAtEnd = Array.from(
+        { length: sizeResponsePrefix.length - 1 },
+        (_, index) => sizeResponsePrefix.slice(0, index + 1),
+      ).some((prefix) => negotiationBuffer.endsWith(prefix));
+      const sizeResponseStart = negotiationBuffer.lastIndexOf(sizeResponsePrefix);
+      const incompleteSizeResponse =
+        sizeResponseStart >= 0 &&
+        !SIZE_RESPONSE_COMPLETE.test(negotiationBuffer.slice(sizeResponseStart));
 
-      if (!possiblePartialSizeResponse) {
+      if (!partialPrefixAtEnd && !incompleteSizeResponse) {
         const initialInput = negotiationBuffer;
         negotiationBuffer = '';
         startTextMode(initialInput);
