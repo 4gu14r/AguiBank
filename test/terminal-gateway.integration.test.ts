@@ -367,7 +367,7 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
       });
     };
 
-    const rpcEmail = \`local-tui-\${Date.now()}@example.test\`;
+    const rpcEmail = 'local-tui-' + Date.now() + '@example.test';
     const rpcRegistration = await rpcRequest('/api/v1/auth/register', {
       method: 'POST',
       body: {
