@@ -94,7 +94,7 @@ const terminalServer = tls.createServer(
       return;
     }
 
-    if (activeSessions.size >= MAX_SESSIONS) {
+    if (activeSockets.size >= MAX_SESSIONS) {
       socket.end('FinTerm is currently at capacity. Please try again later.\r\n');
       return;
     }
