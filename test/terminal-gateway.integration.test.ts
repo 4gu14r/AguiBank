@@ -52,7 +52,7 @@ async function stopChild(child: ChildProcess): Promise<void> {
   if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
 }
 
-test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', async () => {
+test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', async () => {
   const temporaryDirectory = mkdtempSync(path.join(tmpdir(), 'finterm-gateway-test-'));
   const keyPath = path.join(temporaryDirectory, 'key.pem');
   const certificatePath = path.join(temporaryDirectory, 'cert.pem');
@@ -112,7 +112,7 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
   });
 
   let client: TLSSocket | undefined;
-  let simpleClient: TLSSocket | undefined;
+  let opensslClient: ChildProcess | undefined;
   try {
     await waitUntil(
       () => gatewayLogs.includes('FinTerm terminal gateway listening'),
@@ -135,11 +135,7 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
       terminalOutput += chunk;
     });
 
-    await waitUntil(
-      () => terminalOutput.includes(`${ESC}[18t`),
-      5_000,
-      'gateway terminal size query',
-    );
+    await once(client, 'secureConnect');
     client.write(`${ESC}[8;${requestedRows};${requestedColumns}t`);
     const hasFullWidthBorder = (width: number) =>
       terminalOutput.split(/\r?\n/).some((line) => {
@@ -202,68 +198,72 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
     client.destroy();
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    // The same TLS port also accepts a line-oriented simple command protocol.
-    simpleClient = tls.connect({
-      host: '127.0.0.1',
-      port: terminalPort,
-      servername: 'localhost',
-      rejectUnauthorized: false,
+    // A stock OpenSSL s_client connection (with no FinTerm-specific preface)
+    // must enter the text command shell.
+    opensslClient = spawn('openssl', [
+      's_client',
+      '-connect',
+      `127.0.0.1:${terminalPort}`,
+      '-servername',
+      'localhost',
+      '-quiet',
+      '-crlf',
+      '-CAfile',
+      certificatePath,
+      '-verify_hostname',
+      'localhost',
+    ], {
+      stdio: ['pipe', 'pipe', 'pipe'],
     });
-    simpleClient.setEncoding('utf8');
-    await once(simpleClient, 'secureConnect');
 
-    let simpleOutput = '';
-    simpleClient.on('data', (chunk: string) => {
-      simpleOutput += chunk;
+    let opensslOutput = '';
+    opensslClient.stdout?.setEncoding('utf8');
+    opensslClient.stderr?.setEncoding('utf8');
+    opensslClient.stdout?.on('data', (chunk: string) => {
+      opensslOutput += chunk;
     });
-
-    simpleClient.write('FINTERM-SIMPLE/1' + String.fromCharCode(13, 10));
-    const email = `simple-mode-${Date.now()}@example.test`;
-    simpleClient.write(JSON.stringify({
-      id: 1,
-      method: 'POST',
-      route: '/api/v1/auth/register',
-      body: { name: 'Simple Mode Test', email, password: 'Password123!' },
-    }) + String.fromCharCode(10));
-
-    const findSimpleResponse = (id: number) => {
-      const line = simpleOutput
-        .split(String.fromCharCode(10))
-        .map((part) => part.replace(`${ESC}[18t`, '').trim())
-        .find((part) => part.includes(`"id":${id}`));
-      return line ? JSON.parse(line) : null;
-    };
+    opensslClient.stderr?.on('data', (chunk: string) => {
+      opensslOutput += chunk;
+    });
 
     await waitUntil(
-      () => findSimpleResponse(1) !== null,
-      10_000,
-      'simple mode registration response',
+      () => opensslOutput.includes('FINTERM | BASIC TLS MODE'),
+      5_000,
+      'OpenSSL basic-mode welcome prompt',
     );
-    const registration = findSimpleResponse(1);
-    assert.equal(registration.status, 201);
-    assert.ok(registration.body.token);
 
-    simpleClient.write(JSON.stringify({
-      id: 2,
-      method: 'GET',
-      route: '/api/v1/dashboard',
-      token: registration.body.token,
-    }) + String.fromCharCode(10));
+    const email = `openssl-mode-${Date.now()}@example.test`;
+    opensslClient.stdin?.write(`register "OpenSSL Mode Test" ${email} Password123!\r\n`);
     await waitUntil(
-      () => findSimpleResponse(2) !== null,
+      () => opensslOutput.includes('Conta criada e conectado'),
       10_000,
-      'simple mode dashboard response',
+      'OpenSSL registration response',
     );
-    const dashboard = findSimpleResponse(2);
-    assert.equal(dashboard.status, 200);
-    assert.equal(dashboard.body.accounts.length, 1);
-    assert.equal(dashboard.body.recentTransactions.length, 0);
 
-    simpleClient.end();
+    opensslClient.stdin?.write('dashboard\r\n');
+    await waitUntil(
+      () => opensslOutput.includes('RESUMO FINANCEIRO') && opensslOutput.includes('Carteira Principal'),
+      10_000,
+      'OpenSSL dashboard report',
+    );
+
+    opensslClient.stdin?.write('help\r\n');
+    await waitUntil(
+      () => opensslOutput.includes('Comandos OpenSSL') || opensslOutput.includes('register "Nome completo"'),
+      5_000,
+      'OpenSSL command help',
+    );
+
+    opensslClient.stdin?.write('quit\r\n');
+    await waitUntil(
+      () => opensslClient?.exitCode !== null || opensslClient?.signalCode !== null,
+      5_000,
+      'OpenSSL shell close command',
+    );
 
   } finally {
     client?.destroy();
-    simpleClient?.destroy();
+    if (opensslClient) await stopChild(opensslClient);
     await stopChild(gateway);
     rmSync(temporaryDirectory, { recursive: true, force: true });
   }

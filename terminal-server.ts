@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import tls, { TLSSocket } from 'node:tls';
 import { createConnectionRateLimiter, parsePositiveInteger } from './terminal/policy.ts';
-import { attachSimpleProtocol } from './terminal/simple-protocol.ts';
+import { attachOpenSslShell } from './terminal/openssl-shell.ts';
 
 const PROJECT_ROOT = process.cwd();
 const API_HOST = '127.0.0.1';
@@ -28,8 +28,6 @@ const IDLE_TIMEOUT_MS = parsePositiveInteger(
 const PYTHON_EXECUTABLE = process.env.PYTHON_EXECUTABLE || 'python3';
 const PTY_BRIDGE = path.join(PROJECT_ROOT, 'terminal', 'pty_bridge.py');
 const ESC = String.fromCharCode(27);
-const SIZE_QUERY = `${ESC}[18t`;
-const SIMPLE_PREFACE = `FINTERM-SIMPLE/1${String.fromCharCode(13, 10)}`;
 const SIZE_RESPONSE = new RegExp(`${ESC}\\[8;(\\d{1,3});(\\d{1,3})t`, 'g');
 const SIZE_RESPONSE_COMPLETE = new RegExp(`${ESC}\\[8;\\d{1,3};\\d{1,3}t`);
 
@@ -114,7 +112,7 @@ const terminalServer = tls.createServer(
     let rows = 24;
     let finalized = false;
     let sizeNegotiated = false;
-    let mode: 'negotiating' | 'simple' | 'interactive' = 'negotiating';
+    let mode: 'negotiating' | 'text' | 'interactive' = 'negotiating';
     let negotiationBuffer = '';
 
     activeSockets.add(socket);
@@ -142,7 +140,7 @@ const terminalServer = tls.createServer(
     };
 
     const startBridge = () => {
-      if (bridge || finalized || socket.destroyed || mode === 'simple') return;
+      if (bridge || finalized || socket.destroyed || mode === 'text') return;
       mode = 'interactive';
       clearTimeout(startTimer);
 
@@ -288,36 +286,50 @@ const terminalServer = tls.createServer(
       if (foundSize && !bridge) startBridge();
     };
 
+    const startTextMode = (initialInput = '') => {
+      if (mode !== 'negotiating' || finalized || socket.destroyed) return;
+      mode = 'text';
+      clearTimeout(startTimer);
+      socket.off('data', onClientData);
+      attachOpenSslShell(socket, `http://${API_HOST}:${API_PORT}`);
+      if (initialInput) {
+        socket.emit('data', Buffer.from(initialInput, 'latin1'));
+      }
+    };
+
     const onClientData = (chunk: Buffer) => {
-      if (mode === 'simple') return;
+      if (mode === 'text') return;
       if (mode === 'interactive') {
         processClientData(chunk);
         return;
       }
 
       negotiationBuffer += chunk.toString('latin1');
-      if (
-        negotiationBuffer.length < SIMPLE_PREFACE.length &&
-        SIMPLE_PREFACE.startsWith(negotiationBuffer)
-      ) {
-        return;
-      }
-
-      if (negotiationBuffer.startsWith(SIMPLE_PREFACE)) {
-        const remainder = negotiationBuffer.slice(SIMPLE_PREFACE.length);
-        negotiationBuffer = '';
-        mode = 'simple';
+      SIZE_RESPONSE.lastIndex = 0;
+      if (SIZE_RESPONSE.test(negotiationBuffer)) {
+        mode = 'interactive';
         clearTimeout(startTimer);
-        socket.off('data', onClientData);
-        attachSimpleProtocol(socket, `http://${API_HOST}:${API_PORT}`);
-        if (remainder) socket.emit('data', Buffer.from(remainder, 'latin1'));
+        const initialInput = Buffer.from(negotiationBuffer, 'latin1');
+        negotiationBuffer = '';
+        processClientData(initialInput);
         return;
       }
 
-      mode = 'interactive';
-      const initialInput = Buffer.from(negotiationBuffer, 'latin1');
-      negotiationBuffer = '';
-      processClientData(initialInput);
+      const sizeResponsePrefix = `${ESC}[8;`;
+      const partialPrefixAtEnd = Array.from(
+        { length: sizeResponsePrefix.length - 1 },
+        (_, index) => sizeResponsePrefix.slice(0, index + 1),
+      ).some((prefix) => negotiationBuffer.endsWith(prefix));
+      const sizeResponseStart = negotiationBuffer.lastIndexOf(sizeResponsePrefix);
+      const incompleteSizeResponse =
+        sizeResponseStart >= 0 &&
+        !SIZE_RESPONSE_COMPLETE.test(negotiationBuffer.slice(sizeResponseStart));
+
+      if (!partialPrefixAtEnd && !incompleteSizeResponse) {
+        const initialInput = negotiationBuffer;
+        negotiationBuffer = '';
+        startTextMode(initialInput);
+      }
     };
 
     socket.on('data', onClientData);
@@ -332,11 +344,10 @@ const terminalServer = tls.createServer(
     socket.on('close', finalize);
     socket.on('error', finalize);
 
-    // Ask xterm-compatible terminal emulators for their current character-cell size.
-    // Unsupported terminals use an 80x24 fallback and can still use the TUI.
-    const startTimer = setTimeout(startBridge, 1000);
+    // The native interactive client sends its size immediately after TLS connects.
+    // Plain OpenSSL clients do not, so they fall through to the line-oriented shell.
+    const startTimer = setTimeout(() => startTextMode(), 750);
     startTimer.unref();
-    socket.write(SIZE_QUERY);
   },
 );
 
