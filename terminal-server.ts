@@ -5,6 +5,7 @@ import path from 'node:path';
 import tls, { TLSSocket } from 'node:tls';
 import { createConnectionRateLimiter, parsePositiveInteger } from './terminal/policy.ts';
 import { attachOpenSslShell } from './terminal/openssl-shell.ts';
+import { attachRpcGateway } from './terminal/rpc-gateway.ts';
 
 const PROJECT_ROOT = process.cwd();
 const API_HOST = '127.0.0.1';
@@ -28,6 +29,7 @@ const IDLE_TIMEOUT_MS = parsePositiveInteger(
 const PYTHON_EXECUTABLE = process.env.PYTHON_EXECUTABLE || 'python3';
 const PTY_BRIDGE = path.join(PROJECT_ROOT, 'terminal', 'pty_bridge.py');
 const ESC = String.fromCharCode(27);
+const RPC_PROTOCOL_PREFIX = 'FINTERM-RPC/1\\n';
 const SIZE_RESPONSE = new RegExp(`${ESC}\\[8;(\\d{1,3});(\\d{1,3})t`, 'g');
 const SIZE_RESPONSE_COMPLETE = new RegExp(`${ESC}\\[8;\\d{1,3};\\d{1,3}t`);
 
@@ -112,10 +114,11 @@ const terminalServer = tls.createServer(
     let rows = 24;
     let finalized = false;
     let sizeNegotiated = false;
-    let mode: 'negotiating' | 'text' | 'interactive' = 'negotiating';
+    let mode: 'negotiating' | 'text' | 'interactive' | 'rpc' = 'negotiating';
     let negotiationBuffer = '';
 
     activeSockets.add(socket);
+    socket.setNoDelay(true);
     socket.setKeepAlive(true);
     socket.setTimeout(IDLE_TIMEOUT_MS);
 
@@ -305,6 +308,21 @@ const terminalServer = tls.createServer(
       }
 
       negotiationBuffer += chunk.toString('latin1');
+
+      // The local TUI talks to the same TLS gateway using a small JSON RPC
+      // protocol. Rendering and keyboard handling stay on the user's machine.
+      if (negotiationBuffer.startsWith(RPC_PROTOCOL_PREFIX)) {
+        mode = 'rpc';
+        clearTimeout(startTimer);
+        socket.off('data', onClientData);
+        const initialRpcData = negotiationBuffer.slice(RPC_PROTOCOL_PREFIX.length);
+        negotiationBuffer = '';
+        attachRpcGateway(socket, `http://${API_HOST}:${API_PORT}`);
+        if (initialRpcData) socket.emit('data', Buffer.from(initialRpcData, 'utf8'));
+        return;
+      }
+      if (RPC_PROTOCOL_PREFIX.startsWith(negotiationBuffer)) return;
+
       SIZE_RESPONSE.lastIndex = 0;
       if (SIZE_RESPONSE.test(negotiationBuffer)) {
         mode = 'interactive';
