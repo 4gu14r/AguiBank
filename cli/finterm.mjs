@@ -158,7 +158,7 @@ function writeScreen(output, width, height, center = false) {
     lines = [...body, ...Array(fill).fill(''), ...footer];
   }
 
-  process.stdout.write(ANSI.clear + lines.slice(0, screenHeight).join('\r\n'));
+  process.stdout.write(ANSI.clear + lines.slice(0, screenHeight).join('\n'));
 }
 
 // --- One-shot CLI mode ---
@@ -515,10 +515,10 @@ async function runInteractiveTui() {
   render();
 
   const resizeQueryTimer =
-    process.env.FINTERM_REMOTE_SESSION === '1'
+    process.env.FINTERM_REMOTE_SESSION === '1' && process.env.FINTERM_SIZE_QUERY === '1'
       ? setInterval(() => process.stdout.write('\x1b[18t'), 1500)
       : undefined;
-  if (process.env.FINTERM_REMOTE_SESSION === '1') {
+  if (process.env.FINTERM_REMOTE_SESSION === '1' && process.env.FINTERM_SIZE_QUERY === '1') {
     process.stdout.write('\x1b[18t');
   }
 
