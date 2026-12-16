@@ -248,8 +248,10 @@ export function renderHelp() {
     '  transaction delete <id>               Excluir lancamento',
     '  budget set <categoria> <limite>       Criar/atualizar teto',
     '',
-    'Modo interativo:',
-    '  node cli/connect.mjs HOST PORT [--insecure]',
+    'Conexao remota:',
+    '  node cli/connect.mjs HOST PORT [--insecure]                  Modo interativo',
+    '  node cli/connect.mjs HOST PORT --simple dashboard [--insecure]',
+    '  node cli/connect.mjs HOST PORT --simple login EMAIL',
     '',
   ].join('\n');
 }
