@@ -295,7 +295,7 @@ const terminalServer = tls.createServer(
     socket.on('error', finalize);
 
     // Ask xterm-compatible terminal emulators for their current character-cell size.
-    // Unsupported terminals simply fall back to 100x32 and can still use the TUI.
+    // Unsupported terminals use an 80x24 fallback and can still use the TUI.
     socket.write(SIZE_QUERY);
     startTimer = setTimeout(startBridge, 350);
     startTimer.unref();
