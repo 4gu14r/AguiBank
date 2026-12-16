@@ -114,7 +114,7 @@ export function attachOpenSslShell(socket: TLSSocket, apiBaseUrl: string): void 
 
   const closeShell = (message: string) => {
     if (socket.destroyed) return;
-    socket.end(`${message}\r\n`);
+    socket.end(`${CLEAR_SCREEN}${message}\r\n`);
   };
 
   const request = async <T>(
