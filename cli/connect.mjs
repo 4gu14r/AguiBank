@@ -5,18 +5,23 @@ const args = process.argv.slice(2);
 const insecureIndex = args.indexOf('--insecure');
 const insecure = insecureIndex >= 0;
 if (insecure) args.splice(insecureIndex, 1);
+const simpleIndex = args.indexOf('--simple');
+const simple = simpleIndex >= 0;
+if (simple) args.splice(simpleIndex, 1);
 
-const [host, rawPort] = args;
+const [host, rawPort, ...commandArgs] = args;
 const port = Number(rawPort);
 if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
-  process.stderr.write(
-    'Usage: node connect.mjs <host> <port> [--insecure]\n' +
-    'Example: node connect.mjs terminal.example.com 13037 --insecure\n',
-  );
+  process.stderr.write([
+    'Usage: node connect.mjs <host> <port> [--insecure] [--simple <command> ...]',
+    'Interactive: node connect.mjs terminal.example.com 13037 --insecure',
+    'Simple: node connect.mjs terminal.example.com 13037 --insecure --simple dashboard',
+    '',
+  ].join(String.fromCharCode(10)));
   process.exit(2);
 }
 
-if (!process.stdin.isTTY || !process.stdout.isTTY || typeof process.stdin.setRawMode !== 'function') {
+if (!simple && (!process.stdin.isTTY || !process.stdout.isTTY || typeof process.stdin.setRawMode !== 'function')) {
   process.stderr.write('FinTerm requires an interactive terminal (TTY).\n');
   process.exit(2);
 }
@@ -32,6 +37,7 @@ const socket = tls.connect({
 
 let connected = false;
 let closing = false;
+let simpleStarted = false;
 let carry = '';
 
 function terminalSizeResponse() {
@@ -45,11 +51,11 @@ function restoreTerminal() {
   closing = true;
   process.stdout.off('resize', sendTerminalSize);
   process.stdin.off('data', forwardInput);
-  if (process.stdin.isTTY) {
+  if (!simple && process.stdin.isTTY) {
     process.stdin.setRawMode(false);
     process.stdin.pause();
+    process.stdout.write(`${ESC}[?25h`);
   }
-  process.stdout.write(`${ESC}[?25h`);
 }
 
 function sendTerminalSize() {
@@ -93,6 +99,17 @@ function forwardServerOutput(chunk) {
 
 socket.once('secureConnect', () => {
   connected = true;
+  if (simple) {
+    simpleStarted = true;
+    import('./simple.mjs').then(({ runSimpleClient }) =>
+      runSimpleClient(socket, commandArgs).finally(() => socket.end()),
+    ).catch((error) => {
+      process.stderr.write(`\\r\\nFinTerm simple mode error: ${error.message}\\r\\n`);
+      process.exitCode = 1;
+      socket.end();
+    });
+    return;
+  }
   process.stdin.setRawMode(true);
   process.stdin.resume();
   process.stdin.on('data', forwardInput);
@@ -101,7 +118,9 @@ socket.once('secureConnect', () => {
   sendTerminalSize();
 });
 
-socket.on('data', forwardServerOutput);
+socket.on('data', (chunk) => {
+  if (!simpleStarted) forwardServerOutput(chunk);
+});
 socket.once('error', (error) => {
   process.stderr.write(`\r\nFinTerm connection error: ${error.message}\r\n`);
   restoreTerminal();
