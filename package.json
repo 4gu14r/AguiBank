@@ -9,7 +9,7 @@
     "tls:generate": "sh scripts/generate-dev-cert.sh",
     "build": "vite build",
     "lint": "tsc --noEmit && eslint .",
-    "test": "node --test"
+    "test": "tsx --test"
   },
   "dependencies": {
     "@eslint/js": "^10.0.1",
