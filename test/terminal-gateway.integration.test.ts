@@ -187,6 +187,22 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
       terminalOutput.split(`${ESC}[2J${ESC}[H`).length - 1,
       1,
       'the TUI should clear the full screen only on its first paint',
+    );    const outputBeforeTyping = terminalOutput.length;
+    client.write('j');
+    await waitUntil(
+      () => terminalOutput.slice(outputBeforeTyping).includes('E-mail: j_'),
+      3_000,
+      'login field to redraw after one typed character',
+    );
+    const oneKeyOutput = terminalOutput.slice(outputBeforeTyping);
+    assert.ok(
+      oneKeyOutput.length < 500,
+      `one keypress should send only a small changed-row update, got ${oneKeyOutput.length} characters`,
+    );
+    assert.doesNotMatch(
+      oneKeyOutput,
+      /\x1b\[2J/,
+      'typing one character should not clear the entire TUI',
     );
     assert.equal(Buffer.from(terminalOutput, 'utf8').some((byte) => byte > 0x7f), false, 'TUI output should be ASCII-safe');
 
