@@ -1,17 +1,20 @@
-# FinTerm remote terminal access
+# FinTerm terminal modes
 
-FinTerm's public entry point is a raw TLS terminal. The Express API stays bound to
-127.0.0.1 and is used internally by the TUI; the terminal gateway listens on TCP
-port 8443 by default. The browser UI is not mounted when the default terminal
-server is started.
+FinTerm exposes one TLS endpoint with two client experiences. Both modes use the
+same authentication API and financial data store.
 
-## Requirements
+- **Interactive mode** is the default. It opens the full-screen terminal UI
+  inside an isolated pseudo-terminal.
+- **Simple mode** runs a direct command and prints a formatted report or
+  operation result. It does not start the TUI or put the local terminal into raw
+  input mode.
+
+## Server requirements
 
 - Node.js 24.12 or newer and npm.
-- OpenSSL, used to generate a local development certificate.
-- Python 3.9 or newer, used to allocate and resize a pseudo-terminal for every client.
-- A TCP tunnel or hosting provider that forwards the public TCP port to
-  127.0.0.1:8443.
+- OpenSSL, used to generate the development TLS certificate.
+- Python 3.9 or newer, used to allocate and resize each interactive PTY.
+- A TCP tunnel or host forwarding the public TCP port to local port 8443.
 
 On Alpine Linux:
 
@@ -26,7 +29,7 @@ sudo apt-get update
 sudo apt-get install -y nodejs npm openssl python3
 ```
 
-## Start the terminal service
+## Start the server
 
 From the repository root:
 
@@ -36,44 +39,113 @@ npm run tls:generate
 npm run dev
 ```
 
-The service starts two listeners:
+The service starts:
 
-- Internal JSON API: `127.0.0.1:3000` (not exposed publicly).
-- Public TLS terminal: `0.0.0.0:8443`.
+- Internal JSON API on `127.0.0.1:3000` (not publicly exposed).
+- TLS command gateway on `0.0.0.0:8443`.
 
-Configure the TCP tunnel to forward to local port 8443. Do not expose API port
-3000 to the internet.
+Configure the TCP tunnel to forward its public port to local port 8443. Do not
+expose API port 3000 directly to the internet.
 
-## Connect from a client terminal
+## Interactive mode
+
+From Windows PowerShell, Windows Terminal, WSL, or another interactive terminal:
+
+```powershell
+node cli/connect.mjs HOST PUBLIC_PORT --insecure
+```
+
+Omit `--insecure` when the server uses a trusted certificate. The development
+certificate is self-signed, so `--insecure` is only for local testing.
+
+The interactive client forwards raw keyboard input, answers terminal-size
+queries, and sends resize events immediately. It restores the local terminal
+when the session closes.
+
+### Interactive keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| Tab / Shift+Tab | Move between form fields |
+| Enter | Move to the next field; submit from the final field |
+| F1 | Financial overview |
+| F2 | Transactions |
+| F3 | New transaction |
+| F4 | Accounts |
+| F5 | Refresh data |
+| F6 | Toggle income / expense on the transaction form |
+| F7 | Budgets |
+| F8 | Toggle between account list and account form |
+| Delete | Delete the selected transaction or account |
+| F9 | Log out locally |
+| Esc | Close the terminal session |
+| Ctrl+C | Close the terminal session |
+
+In the Accounts tab, press F8 to focus the account list, use Up/Down to select
+an account, and press Delete to remove it. Press F8 again or Enter to return to
+the account form. The server prevents deleting the last remaining account.
+
+## Simple command mode
+
+Simple mode is a command-oriented client that returns formatted, colorized
+panels and tables. It uses the same TLS host and public port:
+
+```powershell
+node cli/connect.mjs HOST PUBLIC_PORT --insecure --simple dashboard
+```
+
+Available commands:
+
+```text
+--simple help
+--simple login EMAIL
+--simple register "Full Name" EMAIL
+--simple logout
+--simple dashboard
+--simple accounts
+--simple transactions [LIMIT]
+--simple budgets
+--simple account add "Account Name" [TYPE] [INITIAL_BALANCE]
+--simple account delete ID
+--simple transaction add TYPE ACCOUNT_ID CATEGORY "DESCRIPTION" AMOUNT [YYYY-MM-DD]
+--simple transaction delete ID
+--simple budget set CATEGORY LIMIT
+```
+
+The password is requested without echoing it to the terminal. After login or
+registration, the client stores the session token in the local user profile with
+restricted file permissions on POSIX systems. The simple client can then run
+reports without repeatedly asking for credentials. Use `logout` to remove that
+local token.
+
+Reports are rendered with ASCII borders and responsive column widths so they
+remain readable in PowerShell, Windows Terminal, WSL, and common Unix shells.
+User-provided text is transliterated only for display; server-side data is not
+changed.
+
+## OpenSSL diagnostic only
+
+`openssl s_client` can verify that the public TLS endpoint accepts a
+connection, but it is not the recommended interactive client. It does not
+provide the local raw-key handling and terminal-size management that the
+FinTerm client provides.
+
+For a TLS connectivity check only:
 
 ```sh
 openssl s_client -connect HOST:PUBLIC_PORT -servername localhost -quiet
 ```
 
-For the development certificate, OpenSSL reports a self-signed certificate
-verification warning. This is expected during local testing. Do not use the
-development certificate for a production service; install a publicly trusted
-certificate and configure `TLS_CERT_PATH` and `TLS_KEY_PATH`.
+## Session and safety limits
 
-On connection, FinTerm asks xterm-compatible terminal emulators for their
-current character-cell size. It then creates a pseudo-terminal at that size and
-updates it when the terminal reports a resize. Terminals that do not answer the
-size query use an 80x24 fallback layout. Each TUI redraw fills the
-available screen and uses ASCII borders/text for compatibility with Windows
-console code pages and Unix terminals. The first screen is the Login / Register
-/ Exit menu. The TUI itself handles authentication and financial operations
-through the same API and data store as the project.
+Each interactive TLS connection receives an isolated pseudo-terminal and a
+temporary home directory. Tokens stored inside that temporary directory are
+removed when the connection closes. Simple mode stores its session token on the
+client machine instead.
 
-## Session isolation and limits
-
-Each incoming TLS connection receives a separate pseudo-terminal and temporary
-home directory. Its local CLI session token is removed when the connection
-closes, so clients do not share a saved authentication token. User accounts,
-accounts, transactions and budgets remain in the server-side data store.
-
-Defaults limit the service to 10 concurrent terminal sessions and 20 new
-connections per IP per 10 minutes. Idle sessions close after 30 minutes. These
-limits can be adjusted through the environment variables in `.env.example`.
+The gateway defaults to 10 concurrent connections, 20 new connections per IP
+per 10 minutes, and a 30-minute idle timeout. These limits can be changed with
+the variables in `.env.example`.
 
 The current JSON data store is a local file under `data/`. Keep that directory
 on persistent storage for a long-running deployment and back it up regularly.
