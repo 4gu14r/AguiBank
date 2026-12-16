@@ -185,6 +185,8 @@ finterm>
 
 Digite **help** para ver os comandos disponíveis.
 
+Ao pressionar **Enter** para enviar um comando, o FinTerm limpa a tela imediatamente e mostra o resultado quando o processamento terminar. Esse comportamento visual usa sequências ANSI/VT; em um terminal que não as interpreta, o modo OpenSSL continua podendo funcionar como shell de comandos, mas a limpeza visual pode não ser aplicada.
+
 ### Crie sua conta ou entre
 
 Para criar uma conta:
