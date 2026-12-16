@@ -158,7 +158,7 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
         .replaceAll(ESC, '<ESC>')
         .replace(/[\\x00-\\x1F]/g, '?')
         .slice(-3000);
-      throw new Error(`${String(error)}\\nGateway logs:\\n${gatewayLogs.slice(-1500)}\\nTerminal output:\\n${printableOutput}`);
+      throw new Error(`${String(error)}\\nGateway logs:\\n${gatewayLogs.slice(-1500)}\\nTerminal output:\\n${printableOutput}`, { cause: error });
     }
 
     assert.match(terminalOutput, /FINTERM/);
