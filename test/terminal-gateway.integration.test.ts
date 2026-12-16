@@ -190,7 +190,7 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
     );    const outputBeforeTyping = terminalOutput.length;
     client.write('j');
     await waitUntil(
-      () => terminalOutput.slice(outputBeforeTyping).includes('E-mail: j_'),
+      () => /E-mail:\\s+j_/.test(terminalOutput.slice(outputBeforeTyping)),
       3_000,
       'login field to redraw after one typed character',
     );
