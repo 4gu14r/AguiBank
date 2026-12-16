@@ -46,17 +46,18 @@ export function renderPanel(title, lines, width = terminalWidth(), tone = 'cyan'
   const heading = ` ${terminalText(title)} `;
   const top = `+-${heading}${'-'.repeat(Math.max(0, inner - heading.length - 1))}+`;
   const bottom = `+${'-'.repeat(inner)}+`;
-  const body = lines.map((line) => {
-    const text = String(line);
-    const visible = stripAnsi(text);
-    const clipped = fit(visible, inner - 2);
-    return `| ${text.includes(ANSI.reset) ? text : clipped}${text.includes(ANSI.reset) ? ' '.repeat(Math.max(0, inner - 2 - visible.length)) : ''} |`;
+  const body = lines.flatMap((line) => String(line).split(/\\r?\\n/)).map((line) => {
+    const visible = stripAnsi(line);
+    const contentWidth = inner - 2;
+    const rendered = visible.length > contentWidth ? fit(visible, contentWidth) : line;
+    const renderedWidth = Math.min(visible.length, contentWidth);
+    return `| ${rendered}${' '.repeat(Math.max(0, contentWidth - renderedWidth))} |`;
   });
   return [
     color(top, tone),
     ...body,
     color(bottom, tone),
-  ].join('\n');
+  ].join('\\n');
 }
 
 export function renderTable(columns, rows, width = terminalWidth()) {
@@ -64,21 +65,14 @@ export function renderTable(columns, rows, width = terminalWidth()) {
   const safeWidth = Math.max(60, width);
   const overhead = columns.length * 3 + 1;
   const cellSpace = Math.max(columns.length * 4, safeWidth - overhead);
+  const minimumCellWidth = 4;
+  const flexibleSpace = cellSpace - columns.length * minimumCellWidth;
   const base = columns.reduce((sum, column) => sum + Math.max(1, column.width), 0);
   const widths = columns.map((column) =>
-    Math.max(4, Math.floor((Math.max(1, column.width) / base) * cellSpace)),
+    minimumCellWidth + Math.floor((Math.max(1, column.width) / base) * flexibleSpace),
   );
-  let difference = cellSpace - widths.reduce((sum, value) => sum + value, 0);
-  for (let index = widths.length - 1; difference > 0; index = (index - 1 + widths.length) % widths.length) {
-    widths[index] += 1;
-    difference -= 1;
-  }
-  while (difference < 0) {
-    const index = widths.findIndex((value) => value > 4);
-    if (index < 0) break;
-    widths[index] -= 1;
-    difference += 1;
-  }
+  const usedSpace = widths.reduce((sum, value) => sum + value, 0);
+  widths[widths.length - 1] += cellSpace - usedSpace;
 
   const divider = `+${widths.map((value) => '-'.repeat(value + 2)).join('+')}+`;
   const renderRow = (values, header = false) =>
@@ -95,7 +89,7 @@ export function renderTable(columns, rows, width = terminalWidth()) {
   ];
   for (const values of rows) result.push(renderRow(values));
   result.push(color(divider, 'gray'));
-  return result.join('\\n');
+  return result.join('\n');
 }
 
 export function renderHeader(title, subtitle = '') {
