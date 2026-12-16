@@ -28,89 +28,68 @@ Você também precisa receber do administrador do servidor o **hostname público
 
 ---
 
-## 3. Acesso interativo pelo PowerShell do Windows
+## 3. Acesso interativo pelo CMD, PowerShell, WSL e outros terminais
 
-Esta é a experiência de tela cheia, com navegação por teclas de função.
+A interface interativa agora é executada **no seu próprio computador**. Isso significa que digitar, navegar pelos menus e atualizar os formulários não depende de uma viagem até o servidor a cada tecla. A conexão TLS é usada quando o FinTerm precisa consultar ou gravar dados.
 
 ### Antes de começar
 
-Instale o Node.js versão **24.12.0 ou superior**. Depois de instalar, feche e abra novamente o PowerShell e confira:
+Instale o Node.js versão **24.12.0 ou superior** e confirme:
 
-~~~powershell
+~~~bash
 node --version
 ~~~
 
-O cliente TUI não precisa de npm, de dependências locais ou de uma cópia completa do repositório.
+O cliente não precisa de npm, de dependências locais ou de uma cópia completa do repositório. Baixe os três arquivos abaixo para a mesma pasta.
 
-### Baixe somente o cliente
-
-No PowerShell, execute:
+### Windows PowerShell
 
 ~~~powershell
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -OutFile "$env:TEMP\finterm-connect.mjs"
+$ClientDir = "$env:TEMP\finterm"
+New-Item -ItemType Directory -Force -Path $ClientDir | Out-Null
+
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -OutFile "$ClientDir\connect.mjs"
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/finterm.mjs" -OutFile "$ClientDir\finterm.mjs"
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/format.mjs" -OutFile "$ClientDir\format.mjs"
+
+node "$ClientDir\connect.mjs" seu-host-publico 13037 --insecure
 ~~~
 
-Esse comando baixa apenas o arquivo responsável por desenhar a interface e encaminhar suas teclas ao servidor remoto.
+### Windows CMD
 
-### Também funciona no CMD (Prompt de Comando)
-
-O CMD usa comandos diferentes do PowerShell. Abra o **Prompt de Comando** e baixe o mesmo cliente com o curl do Windows:
+O CMD usa comandos diferentes do PowerShell. Abra o **Prompt de Comando** e execute:
 
 ~~~cmd
-curl.exe -fL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -o "%TEMP%\finterm-connect.mjs"
-~~~
+mkdir "%TEMP%\finterm" 2>nul
 
-Depois conecte (troque o endereço pelo hostname real do seu túnel):
+curl.exe -fL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -o "%TEMP%\finterm\connect.mjs"
+curl.exe -fL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/finterm.mjs" -o "%TEMP%\finterm\finterm.mjs"
+curl.exe -fL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/format.mjs" -o "%TEMP%\finterm\format.mjs"
 
-~~~cmd
 set "FINTERM_HOST=seu-host-publico"
 set "FINTERM_PORT=13037"
-node "%TEMP%\finterm-connect.mjs" %FINTERM_HOST% %FINTERM_PORT% --insecure
+node "%TEMP%\finterm\connect.mjs" %FINTERM_HOST% %FINTERM_PORT% --insecure
 ~~~
 
-No CMD, não use **Invoke-WebRequest**, **$env:TEMP** ou variáveis com **$**: esses exemplos pertencem ao PowerShell. O cliente TUI é o mesmo nos dois shells.
-
-O CMD precisa estar aberto em um terminal interativo com suporte a entrada em modo raw e sequências ANSI/VT. O CMD dentro do **Windows Terminal** é a opção recomendada. Em versões antigas do Console Host ou em painéis de saída de IDE que não oferecem esses recursos, use o modo básico OpenSSL.
+O CMD dentro do **Windows Terminal** é a opção recomendada. O shell e o emulador de terminal são coisas diferentes: mesmo que o CMD execute o cliente, o terminal precisa oferecer TTY, entrada em modo raw e sequências ANSI/VT. Consoles antigos, painéis de saída de IDE e sessões com entrada/saída redirecionada podem não atender a esses requisitos.
 
 ### Linux, macOS e WSL
 
-Em um terminal compatível com ANSI/VT, baixe o mesmo cliente para uma pasta temporária:
-
 ~~~bash
-curl -fsSL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -o /tmp/finterm-connect.mjs
+mkdir -p /tmp/finterm
+
+curl -fsSL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -o /tmp/finterm/connect.mjs
+curl -fsSL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/finterm.mjs" -o /tmp/finterm/finterm.mjs
+curl -fsSL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/format.mjs" -o /tmp/finterm/format.mjs
+
+node /tmp/finterm/connect.mjs seu-host-publico 13037 --insecure
 ~~~
 
-Conecte usando o hostname público e a porta do túnel:
+### Certificado e atualização do cliente
 
-~~~bash
-node /tmp/finterm-connect.mjs seu-host-publico 13037 --insecure
-~~~
+O parâmetro **--insecure** aceita o certificado autoassinado usado no ambiente de desenvolvimento. A conexão continua usando TLS, mas a identidade do servidor não é validada. Em uma instalação com certificado confiável e válido para o hostname público, retire **--insecure**.
 
-Também aqui não é necessário clonar o repositório ou instalar npm. O Node.js executa apenas o cliente remoto.
-
-
-
-### Conecte ao servidor
-
-Informe o hostname e a porta pública fornecidos pelo administrador:
-
-~~~powershell
-$FinTermHost = "seu-host-publico"
-$FinTermPort = 13037
-node "$env:TEMP\finterm-connect.mjs" $FinTermHost $FinTermPort --insecure
-~~~
-
-O parâmetro **--insecure** é necessário no ambiente de desenvolvimento com certificado autoassinado. Ele **desativa a validação da identidade do certificado**. A conexão continua usando TLS, mas o cliente não consegue confirmar se o servidor é realmente o esperado.
-
-Em uma instalação com certificado confiável e válido para o hostname público, retire **--insecure**:
-
-~~~powershell
-node "$env:TEMP\finterm-connect.mjs" $FinTermHost $FinTermPort
-~~~
-
-### Atualize o cliente quando houver novidades
-
-O cliente é um único arquivo. Para obter a versão atualizada, execute novamente o comando de download anterior. Não é necessário clonar o projeto.
+Para atualizar o cliente, baixe novamente os três arquivos para a mesma pasta e execute o comando de conexão outra vez.
 
 ### Entrar ou criar uma conta
 
@@ -124,7 +103,7 @@ Ao conectar, você verá a tela de acesso:
 
 A senha deve ter pelo menos **8 bytes** e no máximo **72 bytes**. O e-mail precisa ser válido.
 
-A TUI foi otimizada para atualizar apenas as linhas que mudaram, em vez de redesenhar a tela inteira a cada tecla. Em conexões remotas com latência, isso reduz o volume de dados enviado. Ainda existe um pequeno tempo de rede porque o processamento da interface acontece no servidor.
+Como a interface é desenhada localmente, os caracteres digitados e as mudanças de foco aparecem imediatamente. A rede é usada ao autenticar, atualizar dados ou salvar alterações.
 
 Após o login, o FinTerm pode salvar um token de sessão no perfil local do usuário, no arquivo **.finterm-session.json**. Esse token tem validade de até **72 horas**. Não compartilhe esse arquivo nem copie seu conteúdo para outras pessoas. Use **F9** para encerrar a sessão e remover o token salvo naquele computador.
 
@@ -205,6 +184,8 @@ finterm>
 ~~~
 
 Digite **help** para ver os comandos disponíveis.
+
+Ao pressionar **Enter** para enviar um comando, o FinTerm limpa a tela imediatamente e mostra o resultado quando o processamento terminar. Esse comportamento visual usa sequências ANSI/VT; em um terminal que não as interpreta, o modo OpenSSL continua podendo funcionar como shell de comandos, mas a limpeza visual pode não ser aplicada.
 
 ### Crie sua conta ou entre
 

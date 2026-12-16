@@ -3,10 +3,111 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import tls from 'node:tls';
 import { formatBRL, renderAccounts, renderBudgets, renderDashboard, renderError, renderHelp, renderSuccess, renderTransactions } from './format.mjs';
 
 const BASE_URL = (process.env.FINTERM_URL || '__DEFAULT_SERVER_URL__').replace(/\/+$/, '');
 const SESSION_FILE = path.join(os.homedir(), '.finterm-session.json');
+const REMOTE_HOST = process.env.FINTERM_REMOTE_HOST || '';
+const REMOTE_PORT = Number(process.env.FINTERM_REMOTE_PORT || 0);
+const REMOTE_INSECURE = process.env.FINTERM_REMOTE_INSECURE === '1';
+let rpcSocket = null;
+let rpcBuffer = '';
+let rpcSequence = 0;
+const rpcPending = new Map();
+
+function rejectPendingRpcRequests(error) {
+  for (const pending of rpcPending.values()) pending.reject(error);
+  rpcPending.clear();
+}
+
+function handleRpcData(chunk) {
+  rpcBuffer += chunk.toString('utf8');
+  if (Buffer.byteLength(rpcBuffer, 'utf8') > 64 * 1024) {
+    rejectPendingRpcRequests(new Error('The remote gateway returned an oversized response.'));
+    rpcSocket?.destroy();
+    return;
+  }
+
+  let newline = rpcBuffer.indexOf('\n');
+  while (newline >= 0) {
+    const line = rpcBuffer.slice(0, newline).replace(/\r$/, '');
+    rpcBuffer = rpcBuffer.slice(newline + 1);
+    newline = rpcBuffer.indexOf('\n');
+    if (!line) continue;
+
+    let response;
+    try {
+      response = JSON.parse(line);
+    } catch {
+      continue;
+    }
+
+    const pending = rpcPending.get(response.id);
+    if (!pending) continue;
+    rpcPending.delete(response.id);
+
+    const status = Number(response.status || 0);
+    if (status < 200 || status >= 300) {
+      const message = response.data?.error || response.error || ('HTTP ' + (status || 'unknown'));
+      pending.reject(new Error(message));
+    } else {
+      pending.resolve(response.data ?? null);
+    }
+  }
+}
+
+async function connectRemoteApi() {
+  if (!REMOTE_HOST) return;
+  if (!Number.isInteger(REMOTE_PORT) || REMOTE_PORT < 1 || REMOTE_PORT > 65535) {
+    throw new Error('Informe um hostname e uma porta válidos para o servidor FinTerm.');
+  }
+
+  const socket = tls.connect({
+    host: REMOTE_HOST,
+    port: REMOTE_PORT,
+    servername: REMOTE_HOST,
+    rejectUnauthorized: !REMOTE_INSECURE,
+    minVersion: 'TLSv1.2',
+  });
+  rpcSocket = socket;
+  socket.setNoDelay(true);
+  socket.on('data', handleRpcData);
+  socket.on('error', (error) => rejectPendingRpcRequests(error));
+  socket.once('close', () => {
+    rejectPendingRpcRequests(new Error('A conexão com o servidor FinTerm foi encerrada.'));
+  });
+
+  await new Promise((resolve, reject) => {
+    socket.once('secureConnect', () => {
+      socket.write('FINTERM-RPC/1\n');
+      resolve();
+    });
+    socket.once('error', reject);
+  });
+}
+
+function rpcApiRequest(route, { method = 'GET', body, token } = {}) {
+  if (!rpcSocket || rpcSocket.destroyed) {
+    return Promise.reject(new Error('A conexão com o servidor FinTerm não está disponível.'));
+  }
+
+  const id = ++rpcSequence;
+  return new Promise((resolve, reject) => {
+    rpcPending.set(id, { resolve, reject });
+    const frame = JSON.stringify({ id, route, method, body, token }) + '\n';
+    if (!rpcSocket.write(frame)) {
+      rpcSocket.once('error', (error) => {
+        const pending = rpcPending.get(id);
+        if (pending) {
+          rpcPending.delete(id);
+          pending.reject(error);
+        }
+      });
+    }
+  });
+}
+
 
 const ANSI = {
   reset: '\x1b[0m',
@@ -47,9 +148,11 @@ function saveSession(session) {
 }
 
 async function apiRequest(route, { method = 'GET', body, token } = {}) {
+  if (rpcSocket) return rpcApiRequest(route, { method, body, token });
+
   const headers = { 'Content-Type': 'application/json' };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`${BASE_URL}${route}`, {
+  if (token) headers.Authorization = 'Bearer ' + token;
+  const res = await fetch(BASE_URL + route, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -57,7 +160,7 @@ async function apiRequest(route, { method = 'GET', body, token } = {}) {
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `HTTP ${res.status}`);
+    throw new Error(data.error || ('HTTP ' + res.status));
   }
   return data;
 }
@@ -354,7 +457,7 @@ async function runInteractiveTui() {
     budgetCat: '',
     budgetLimit: '',
     dashboard: null,
-    status: `Conectado em ${BASE_URL}`,
+    status: REMOTE_HOST ? `Conectado a ${REMOTE_HOST}:${REMOTE_PORT}` : `Conectado em ${BASE_URL}`,
   };
 
   const ACCOUNT_TYPES = ['CORRENTE', 'POUPANCA', 'INVESTIMENTO', 'CARTEIRA'];
@@ -565,8 +668,12 @@ async function runInteractiveTui() {
     await refresh();
   }
 
+  if (!process.stdin.isTTY || !process.stdout.isTTY || typeof process.stdin.setRawMode !== 'function') {
+    throw new Error('A interface interativa precisa de um terminal real com entrada raw e suporte ANSI/VT. Use um terminal compatível ou o modo OpenSSL.');
+  }
+
   readline.emitKeypressEvents(process.stdin);
-  if (process.stdin.isTTY) process.stdin.setRawMode(true);
+  process.stdin.setRawMode(true);
   if (process.stdout.isTTY) {
     process.stdout.write(ANSI.enterAltScreen + ANSI.hideCursor);
   }
@@ -576,6 +683,7 @@ async function runInteractiveTui() {
   const cleanupAndExit = () => {
     if (process.stdin.isTTY) process.stdin.setRawMode(false);
     process.stdout.off('resize', render);
+    if (rpcSocket && !rpcSocket.destroyed) rpcSocket.end();
     const restoreTerminal = ANSI.showCursor + ANSI.clear + ANSI.exitAltScreen;
     process.stdout.write(restoreTerminal, () => process.exit(0));
   };
@@ -864,14 +972,18 @@ async function runInteractiveTui() {
 }
 
 const args = process.argv.slice(2);
-if (args.length > 0) {
-  runCliArgs(args).catch((err) => {
-    console.error(`Erro: ${err.message}`);
-    process.exit(1);
-  });
-} else {
-  runInteractiveTui().catch((err) => {
-    console.error(`Erro: ${err.message}`);
-    process.exit(1);
-  });
+
+async function main() {
+  try {
+    if (REMOTE_HOST) await connectRemoteApi();
+    if (args.length > 0) await runCliArgs(args);
+    else await runInteractiveTui();
+  } catch (err) {
+    console.error('Erro: ' + err.message);
+    process.exitCode = 1;
+  } finally {
+    if (rpcSocket && !rpcSocket.destroyed) rpcSocket.end();
+  }
 }
+
+await main();

@@ -109,7 +109,7 @@ export function attachOpenSslShell(socket: TLSSocket, apiBaseUrl: string): void 
   const send = (content: string) => {
     if (socket.destroyed) return;
     const terminalOutput = content.replace(/\r?\n/g, '\r\n');
-    socket.write(`${CLEAR_SCREEN}${terminalOutput}\r\n\r\n${PROMPT}`);
+    socket.write(`${terminalOutput}\r\n\r\n${PROMPT}`);
   };
 
   const closeShell = (message: string) => {
@@ -295,11 +295,21 @@ export function attachOpenSslShell(socket: TLSSocket, apiBaseUrl: string): void 
       newline = inputBuffer.indexOf('\n');
 
       if (Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES) {
+        socket.write(CLEAR_SCREEN);
         send(renderError('Comando muito longo. Limite de 8 KB.'));
         continue;
       }
 
       commandQueue = commandQueue.then(async () => {
+        if (!line.trim()) {
+          send('');
+          return;
+        }
+
+        // Clear as soon as the submitted command starts processing. The user
+        // sees a clean screen while API requests are running, then the result.
+        if (!socket.destroyed) socket.write(CLEAR_SCREEN);
+
         const result = await execute(line);
         if (result.close) {
           closeShell(result.output);
@@ -307,6 +317,7 @@ export function attachOpenSslShell(socket: TLSSocket, apiBaseUrl: string): void 
         }
         send(result.output);
       }).catch(() => {
+        if (!socket.destroyed) socket.write(CLEAR_SCREEN);
         send(renderError('Falha interna ao processar o comando.'));
       });
     }
