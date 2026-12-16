@@ -187,10 +187,11 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
       terminalOutput.split(`${ESC}[2J${ESC}[H`).length - 1,
       1,
       'the TUI should clear the full screen only on its first paint',
-    );    const outputBeforeTyping = terminalOutput.length;
+    );
+    const outputBeforeTyping = terminalOutput.length;
     client.write('j');
     await waitUntil(
-      () => /E-mail:\\s+j_/.test(terminalOutput.slice(outputBeforeTyping)),
+      () => /E-mail:\s+j_/.test(terminalOutput.slice(outputBeforeTyping)),
       3_000,
       'login field to redraw after one typed character',
     );
