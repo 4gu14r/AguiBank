@@ -13,17 +13,17 @@ const [host, rawPort] = args;
 const port = Number(rawPort);
 if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
   process.stderr.write(
-    'Usage: node connect.mjs <host> <port> [--insecure]\\n' +
-    'Example: node connect.mjs terminal.example.com 13037 --insecure\\n',
+    'Usage: node connect.mjs <host> <port> [--insecure]\n' +
+    'Example: node connect.mjs terminal.example.com 13037 --insecure\n',
   );
   process.exit(2);
 }
 
 if (!process.stdin.isTTY || !process.stdout.isTTY || typeof process.stdin.setRawMode !== 'function') {
   process.stderr.write(
-    'FinTerm TUI needs an interactive terminal with raw keyboard input and ANSI/VT support.\\n' +
-    'Run it directly in CMD, PowerShell, Windows Terminal, or a compatible Unix terminal.\\n' +
-    'For restricted consoles, connect with the basic OpenSSL mode instead.\\n',
+    'FinTerm TUI needs an interactive terminal with raw keyboard input and ANSI/VT support.\n' +
+    'Run it directly in CMD, PowerShell, Windows Terminal, or a compatible Unix terminal.\n' +
+    'For restricted consoles, connect with the basic OpenSSL mode instead.\n',
   );
   process.exit(2);
 }
@@ -32,7 +32,7 @@ const clientPath = fileURLToPath(new URL('./finterm.mjs', import.meta.url));
 const formatPath = path.join(path.dirname(clientPath), 'format.mjs');
 if (!existsSync(clientPath) || !existsSync(formatPath)) {
   process.stderr.write(
-    'FinTerm local client files are incomplete. Download connect.mjs, finterm.mjs, and format.mjs into the same folder.\\n',
+    'FinTerm local client files are incomplete. Download connect.mjs, finterm.mjs, and format.mjs into the same folder.\n',
   );
   process.exit(2);
 }
@@ -48,7 +48,7 @@ const child = spawn(process.execPath, [clientPath], {
 });
 
 child.once('error', (error) => {
-  process.stderr.write('Unable to start FinTerm: ' + error.message + '\\n');
+  process.stderr.write('Unable to start FinTerm: ' + error.message + '\n');
   process.exitCode = 1;
 });
 
