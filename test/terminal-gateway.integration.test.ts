@@ -147,11 +147,19 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
         return visible.startsWith('+-') && visible.endsWith('+') && visible.length === width;
       });
 
-    await waitUntil(
-      () => terminalOutput.includes('Escolha uma opcao:') && hasFullWidthBorder(120),
-      10_000,
-      'FinTerm authentication menu at the detected terminal width',
-    );
+    try {
+      await waitUntil(
+        () => terminalOutput.includes('Escolha uma opcao:') && hasFullWidthBorder(120),
+        10_000,
+        'FinTerm authentication menu at the detected terminal width',
+      );
+    } catch (error) {
+      const printableOutput = terminalOutput
+        .replaceAll(ESC, '<ESC>')
+        .replace(/[\\x00-\\x1F]/g, '?')
+        .slice(-3000);
+      throw new Error(`${String(error)}\\nGateway logs:\\n${gatewayLogs.slice(-1500)}\\nTerminal output:\\n${printableOutput}`);
+    }
 
     assert.match(terminalOutput, /FINTERM/);
     assert.match(terminalOutput, /1\) Login/);
