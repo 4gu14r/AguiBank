@@ -73,7 +73,7 @@ export function renderTable(columns, rows, width = terminalWidth()) {
         `${column.title}: ${values[index] ?? '-'}`,
       );
       return renderPanel(`Registro #${identifier}`, details, safeWidth, 'blue');
-    }).join('\\n\\n');
+    }).join('\n\n');
   }
   const overhead = columns.length * 3 + 1;
   const cellSpace = Math.max(columns.length * 4, safeWidth - overhead);
