@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { formatBRL, renderAccounts, renderBudgets, renderDashboard, renderError, renderHelp, renderSuccess, renderTransactions } from './format.mjs';
 
 const BASE_URL = (process.env.FINTERM_URL || '__DEFAULT_SERVER_URL__').replace(/\/+$/, '');
 const SESSION_FILE = path.join(os.homedir(), '.finterm-session.json');
@@ -24,11 +25,7 @@ const ANSI = {
   exitAltScreen: '\x1b[?1049l',
 };
 
-function brl(value) {
-  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(
-    Number.isFinite(Number(value)) ? Number(value) : 0,
-  );
-}
+function brl(value) { return formatBRL(value); }
 
 function loadSavedSession() {
   try {
@@ -167,17 +164,12 @@ async function runCliArgs(args) {
   const saved = loadSavedSession();
 
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
-    console.log(`FinTerm CLI (${BASE_URL})
-Uso:
-  node finterm.mjs                                      Inicia TUI interativa
-  node finterm.mjs register <nome> <email> <senha>      Cria conta e salva sessao
-  node finterm.mjs login <email> <senha>                Autentica e salva sessao
-  node finterm.mjs dashboard                            Mostra resumo financeiro
-  node finterm.mjs accounts                             Lista contas bancarias
-  node finterm.mjs account-add <nome> [tipo] [saldo]    Cria nova conta
-  node finterm.mjs add <TIPO> <contaId> <cat> <desc> <valor> [YYYY-MM-DD]
-  node finterm.mjs del <lancamentoId>                   Exclui lancamento
-  node finterm.mjs budget <categoria> <teto>            Define teto mensal`);
+    console.log(renderHelp());
+    return;
+  }
+  if (cmd === 'logout') {
+    try { fs.rmSync(SESSION_FILE, { force: true }); } catch { /* already logged out */ }
+    console.log(renderSuccess('Sessao local encerrada.'));
     return;
   }
 
@@ -188,7 +180,7 @@ Uso:
       body: { name, email, password },
     });
     saveSession(res);
-    console.log(`Cadastro realizado: ${res.name} (${res.email})`);
+    console.log(renderSuccess(`Cadastro realizado: ${res.name} (${res.email})`));
     return;
   }
 
@@ -199,29 +191,29 @@ Uso:
       body: { email, password },
     });
     saveSession(res);
-    console.log(`Conectado como ${res.name} (${res.email})`);
+    console.log(renderSuccess(`Conectado como ${res.name} (${res.email})`));
     return;
   }
 
   if (!saved?.token) {
-    console.error('Nao autenticado. Execute: node finterm.mjs login <email> <senha>');
+    console.error(renderError('Nao autenticado. Execute: node finterm.mjs login <email> <senha>'));
     process.exit(1);
   }
 
-  if (cmd === 'dashboard') {
-    const d = await apiRequest('/api/v1/dashboard', { token: saved.token });
-    console.log(`Saldo Total: ${brl(d.totalBalance)} | Entradas: +${brl(d.monthIncome)} | Saidas: -${brl(d.monthExpense)}`);
-    for (const tx of d.recentTransactions.slice(0, 10)) {
-      console.log(`${tx.date} | ${tx.type.padEnd(7)} | ${tx.accountName} | ${tx.category} | ${tx.description} | ${brl(tx.amount)}`);
-    }
+  if (cmd === 'dashboard' || cmd === 'summary') {
+    const dashboard = await apiRequest('/api/v1/dashboard', { token: saved.token });
+    console.log(renderDashboard(dashboard, saved.name));
     return;
   }
 
-  if (cmd === 'accounts') {
-    const d = await apiRequest('/api/v1/dashboard', { token: saved.token });
-    for (const acc of d.accounts) {
-      console.log(`#${acc.id} | ${acc.name} | ${acc.type} | ${brl(acc.balance)}`);
+  if (cmd === 'accounts' || cmd === 'transactions' || cmd === 'budgets') {
+    const dashboard = await apiRequest('/api/v1/dashboard', { token: saved.token });
+    if (cmd === 'accounts') console.log(renderAccounts(dashboard.accounts));
+    if (cmd === 'transactions') {
+      const limit = Math.max(1, Math.min(50, Number(args[1] || 20)));
+      console.log(renderTransactions(dashboard.recentTransactions.slice(0, limit)));
     }
+    if (cmd === 'budgets') console.log(renderBudgets(dashboard));
     return;
   }
 
@@ -232,7 +224,7 @@ Uso:
       token: saved.token,
       body: { name, type, initialBalance: Number(initialBalance) },
     });
-    console.log(`Conta criada: #${acc.id} ${acc.name} (${brl(acc.balance)})`);
+    console.log(renderSuccess(`Conta criada: #${acc.id} ${acc.name} (${brl(acc.balance)})`));
     return;
   }
 
@@ -250,16 +242,29 @@ Uso:
         date,
       },
     });
-    console.log(`Lancamento #${tx.id} salvo: ${tx.type} ${brl(tx.amount)} (${tx.category})`);
+    console.log(renderSuccess(`Lancamento #${tx.id} salvo: ${tx.type} ${brl(tx.amount)} (${tx.category})`));
     return;
   }
 
-  if (cmd === 'del') {
-    await apiRequest(`/api/v1/transactions/${Number(args[1])}`, {
+  if (cmd === 'del' || cmd === 'transaction-delete') {
+    const id = Number(args[1]);
+    if (!Number.isInteger(id) || id < 1) throw new Error('Informe um ID de lancamento valido.');
+    await apiRequest(`/api/v1/transactions/${id}`, {
       method: 'DELETE',
       token: saved.token,
     });
-    console.log(`Lancamento #${args[1]} excluido.`);
+    console.log(renderSuccess(`Lancamento #${id} excluido.`));
+    return;
+  }
+
+  if (cmd === 'account-delete') {
+    const id = Number(args[1]);
+    if (!Number.isInteger(id) || id < 1) throw new Error('Informe um ID de conta valido.');
+    await apiRequest(`/api/v1/accounts/${id}`, {
+      method: 'DELETE',
+      token: saved.token,
+    });
+    console.log(renderSuccess(`Conta #${id} excluida.`));
     return;
   }
 
@@ -270,7 +275,7 @@ Uso:
       token: saved.token,
       body: { category, limitAmount: Number(String(limitAmount).replace(',', '.')) },
     });
-    console.log(`Teto definido: ${b.category} -> ${brl(b.limitAmount)}`);
+    console.log(renderSuccess(`Teto definido: ${b.category} -> ${brl(b.limitAmount)}`));
     return;
   }
 
