@@ -52,7 +52,7 @@ async function stopChild(child: ChildProcess): Promise<void> {
   if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
 }
 
-test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', async () => {
+test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', async () => {
   const temporaryDirectory = mkdtempSync(path.join(tmpdir(), 'finterm-gateway-test-'));
   const keyPath = path.join(temporaryDirectory, 'key.pem');
   const certificatePath = path.join(temporaryDirectory, 'cert.pem');
