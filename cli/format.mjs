@@ -57,7 +57,7 @@ export function renderPanel(title, lines, width = terminalWidth(), tone = 'cyan'
     color(top, tone),
     ...body,
     color(bottom, tone),
-  ].join('\\n');
+  ].join('\n');
 }
 
 export function renderTable(columns, rows, width = terminalWidth()) {
@@ -142,7 +142,7 @@ export function renderDashboard(dashboard, userName = '') {
       { title: 'Descricao', width: 30 },
       { title: 'Valor', width: 16, align: 'right' },
     ], transactionRows, width),
-  ].join('\\n\\n');
+  ].join('\n\n');
 }
 
 export function renderAccounts(accounts) {
