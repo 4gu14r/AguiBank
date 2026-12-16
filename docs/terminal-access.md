@@ -53,8 +53,7 @@ FinTerm Node client wrapper:
 openssl s_client -connect HOST:PUBLIC_PORT -servername HOST -quiet -crlf
 ```
 
-For a self-signed development certificate, add `-verify 0` to the command.
-For a trusted certificate, omit that option.
+For production, use a trusted TLS certificate. The development certificate is self-signed; OpenSSL's default `s_client` mode does not enforce certificate verification unless verification options are requested.
 
 Once connected, the server displays a `finterm>` prompt. Type `help` to see
 the available commands. Each command is one line, and the server prints the
@@ -102,8 +101,9 @@ echo. In WSL or Git Bash, you can suppress it for the session and restore it
 automatically when OpenSSL exits:
 
 ```sh
+saved_stty=$(stty -g)
+trap 'stty "$saved_stty"' EXIT INT TERM
 stty -echo
-trap 'stty echo' EXIT INT TERM
 openssl s_client -connect HOST:PUBLIC_PORT -servername HOST -quiet -crlf
 ```
 
