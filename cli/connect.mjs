@@ -51,11 +51,11 @@ function restoreTerminal() {
   closing = true;
   process.stdout.off('resize', sendTerminalSize);
   process.stdin.off('data', forwardInput);
-  if (process.stdin.isTTY) {
+  if (!simple && process.stdin.isTTY) {
     process.stdin.setRawMode(false);
     process.stdin.pause();
+    process.stdout.write(`${ESC}[?25h`);
   }
-  process.stdout.write(`${ESC}[?25h`);
 }
 
 function sendTerminalSize() {
