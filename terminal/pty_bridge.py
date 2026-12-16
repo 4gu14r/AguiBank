@@ -19,8 +19,8 @@ import termios
 import time
 
 node_executable, cli_path, project_root = sys.argv[1:4]
-columns = max(20, min(500, int(os.environ.get("FINTERM_COLUMNS", "100"))))
-rows = max(8, min(200, int(os.environ.get("FINTERM_ROWS", "32"))))
+columns = max(20, min(500, int(os.environ.get("FINTERM_COLUMNS", "80"))))
+rows = max(8, min(200, int(os.environ.get("FINTERM_ROWS", "24"))))
 
 def send_message(message):
     sys.stdout.write(json.dumps(message, separators=(",", ":")) + "\n")
