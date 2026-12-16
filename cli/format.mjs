@@ -266,5 +266,5 @@ export function renderHelp() {
     'Conecte usando: openssl s_client -connect HOST:PORT -quiet -crlf',
     'A senha e enviada por TLS, mas pode aparecer na tela conforme o eco local do terminal.',
     '',
-  ].join('\\n');
+  ].join('\n');
 }
