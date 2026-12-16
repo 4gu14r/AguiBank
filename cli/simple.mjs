@@ -211,26 +211,26 @@ export async function runSimpleClient(socket, args) {
 
     if (command === 'dashboard' || command === 'summary') {
       const dashboard = await request('GET', '/api/v1/dashboard');
-      stdout.write(renderDashboard(dashboard, session.name) + '\\r\\n');
+      stdout.write(renderDashboard(dashboard, session.name) + String.fromCharCode(13, 10));
       return;
     }
 
     if (command === 'accounts') {
       const dashboard = await request('GET', '/api/v1/dashboard');
-      stdout.write(renderAccounts(dashboard.accounts) + '\\r\\n');
+      stdout.write(renderAccounts(dashboard.accounts) + String.fromCharCode(13, 10));
       return;
     }
 
     if (command === 'transactions') {
       const limit = Math.max(1, Math.min(50, Number(values[0] || 20)));
       const dashboard = await request('GET', '/api/v1/dashboard');
-      stdout.write(renderTransactions(dashboard.recentTransactions.slice(0, limit)) + '\\r\\n');
+      stdout.write(renderTransactions(dashboard.recentTransactions.slice(0, limit)) + String.fromCharCode(13, 10));
       return;
     }
 
     if (command === 'budgets') {
       const dashboard = await request('GET', '/api/v1/dashboard');
-      stdout.write(renderBudgets(dashboard) + '\\r\\n');
+      stdout.write(renderBudgets(dashboard) + String.fromCharCode(13, 10));
       return;
     }
 
