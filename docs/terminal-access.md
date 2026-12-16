@@ -9,21 +9,21 @@ server is started.
 
 - Node.js 24.12 or newer and npm.
 - OpenSSL, used to generate a local development certificate.
-- util-linux `script`, used to allocate a pseudo-terminal for every client.
+- Python 3.9 or newer, used to allocate and resize a pseudo-terminal for every client.
 - A TCP tunnel or hosting provider that forwards the public TCP port to
   127.0.0.1:8443.
 
 On Alpine Linux:
 
 ```sh
-sudo apk add --no-cache nodejs npm openssl util-linux
+sudo apk add --no-cache nodejs npm openssl python3
 ```
 
 On Debian or Ubuntu:
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y nodejs npm openssl util-linux
+sudo apt-get install -y nodejs npm openssl python3
 ```
 
 ## Start the terminal service
@@ -55,10 +55,14 @@ verification warning. This is expected during local testing. Do not use the
 development certificate for a production service; install a publicly trusted
 certificate and configure `TLS_CERT_PATH` and `TLS_KEY_PATH`.
 
-On connection, FinTerm enters its full-screen alternate terminal buffer and
-clears/redraws the screen as the TUI changes. The first screen is the Login /
-Register / Exit menu. The TUI itself handles authentication and financial
-operations through the same API and data store as the project.
+On connection, FinTerm asks xterm-compatible terminal emulators for their
+current character-cell size. It then creates a pseudo-terminal at that size and
+updates it when the terminal reports a resize. Terminals that do not answer the
+size query use an 80x24 fallback layout. Each TUI redraw fills the
+available screen and uses ASCII borders/text for compatibility with Windows
+console code pages and Unix terminals. The first screen is the Login / Register
+/ Exit menu. The TUI itself handles authentication and financial operations
+through the same API and data store as the project.
 
 ## Session isolation and limits
 

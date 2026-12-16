@@ -8,6 +8,9 @@ import net from 'node:net';
 import tls, { type TLSSocket } from 'node:tls';
 import test from 'node:test';
 
+const ESC = String.fromCharCode(27);
+const ANSI_PATTERN = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]`, 'g');
+
 async function reservePort(): Promise<number> {
   const listener = net.createServer();
   await new Promise<void>((resolve, reject) => {
@@ -125,22 +128,53 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
     client.setEncoding('utf8');
 
     let terminalOutput = '';
+    let requestedRows = 40;
+    let requestedColumns = 120;
     client.on('data', (chunk: string) => {
       terminalOutput += chunk;
     });
 
     await waitUntil(
-      () => terminalOutput.includes('Escolha uma opcao:'),
-      10_000,
-      'FinTerm authentication menu',
+      () => terminalOutput.includes(`${ESC}[18t`),
+      5_000,
+      'gateway terminal size query',
     );
+    client.write(`${ESC}[8;${requestedRows};${requestedColumns}t`);
+    const hasFullWidthBorder = (width: number) =>
+      terminalOutput.split(/\r?\n/).some((line) => {
+        const visible = line.replace(ANSI_PATTERN, '');
+        return visible.startsWith('+-') && visible.endsWith('+') && visible.length === width;
+      });
+
+    try {
+      await waitUntil(
+        () => terminalOutput.includes('Escolha uma opcao:') && hasFullWidthBorder(120),
+        10_000,
+        'FinTerm authentication menu at the detected terminal width',
+      );
+    } catch (error) {
+      const printableOutput = terminalOutput
+        .replaceAll(ESC, '<ESC>')
+        .replace(/[\\x00-\\x1F]/g, '?')
+        .slice(-3000);
+      throw new Error(`${String(error)}\\nGateway logs:\\n${gatewayLogs.slice(-1500)}\\nTerminal output:\\n${printableOutput}`, { cause: error });
+    }
 
     assert.match(terminalOutput, /FINTERM/);
     assert.match(terminalOutput, /1\) Login/);
     assert.match(terminalOutput, /2\) Registrar/);
     assert.match(terminalOutput, /0\) Sair/);
     assert.ok(terminalOutput.includes('\u001b[?1049h'), 'alternate screen should be enabled');
+    assert.equal(Buffer.from(terminalOutput, 'utf8').some((byte) => byte > 0x7f), false, 'TUI output should be ASCII-safe');
 
+    requestedRows = 45;
+    requestedColumns = 140;
+    client.write('\u001b[8;45;140t');
+    await waitUntil(
+      () => hasFullWidthBorder(140),
+      5_000,
+      'FinTerm TUI to redraw after a terminal resize',
+    );
     client.write('0\r');
     await waitUntil(
       () => terminalOutput.includes('\u001b[?1049l'),

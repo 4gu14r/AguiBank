@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,7 +24,12 @@ const IDLE_TIMEOUT_MS = parsePositiveInteger(
   process.env.TERMINAL_IDLE_TIMEOUT_MS,
   1_800_000,
 );
-const PTY_PROGRAM = process.env.PTY_PROGRAM || 'script';
+const PYTHON_EXECUTABLE = process.env.PYTHON_EXECUTABLE || 'python3';
+const PTY_BRIDGE = path.join(PROJECT_ROOT, 'terminal', 'pty_bridge.py');
+const ESC = String.fromCharCode(27);
+const SIZE_QUERY = `${ESC}[18t`;
+const SIZE_RESPONSE = new RegExp(`${ESC}\\[8;(\\d{1,3});(\\d{1,3})t`, 'g');
+const SIZE_RESPONSE_COMPLETE = new RegExp(`${ESC}\\[8;\\d{1,3};\\d{1,3}t`);
 
 function requiredFile(envName: string, defaultPath: string): Buffer {
   const filePath = path.resolve(PROJECT_ROOT, process.env[envName] || defaultPath);
@@ -37,19 +42,18 @@ function requiredFile(envName: string, defaultPath: string): Buffer {
   }
 }
 
-function shellQuote(value: string): string {
-  return "'" + value.replaceAll("'", "'\\''") + "'";
-}
-
-function assertPtyAvailable(): void {
-  const check = spawnSync(PTY_PROGRAM, ['--version'], {
+function assertPythonAvailable(): void {
+  const check = spawnSync(PYTHON_EXECUTABLE, ['--version'], {
     encoding: 'utf8',
     stdio: 'ignore',
   });
   if (check.error || check.status !== 0) {
     throw new Error(
-      `PTY utility "${PTY_PROGRAM}" is unavailable. Install util-linux (Alpine: apk add util-linux; Debian/Ubuntu: apt-get install util-linux).`,
+      `Python 3 is required for the resizable terminal bridge. Install it (Alpine: apk add python3; Debian/Ubuntu: apt-get install python3).`,
     );
+  }
+  if (!fs.existsSync(PTY_BRIDGE)) {
+    throw new Error(`PTY bridge not found: ${PTY_BRIDGE}`);
   }
 }
 
@@ -63,7 +67,7 @@ await apiModule.serverReady;
 
 const tlsKey = requiredFile('TLS_KEY_PATH', 'certs/key.pem');
 const tlsCert = requiredFile('TLS_CERT_PATH', 'certs/cert.pem');
-assertPtyAvailable();
+assertPythonAvailable();
 
 const cliPath = path.join(PROJECT_ROOT, 'cli', 'finterm.mjs');
 if (!fs.existsSync(cliPath)) {
@@ -74,7 +78,7 @@ const allowConnection = createConnectionRateLimiter({
   limit: MAX_CONNECTIONS_PER_IP,
   windowMs: RATE_WINDOW_MS,
 });
-const activeSessions = new Set<ReturnType<typeof spawn>>();
+const activeSessions = new Set<ChildProcessWithoutNullStreams>();
 const activeSockets = new Set<TLSSocket>();
 
 const terminalServer = tls.createServer(
@@ -92,7 +96,7 @@ const terminalServer = tls.createServer(
       return;
     }
 
-    if (activeSessions.size >= MAX_SESSIONS) {
+    if (activeSockets.size >= MAX_SESSIONS) {
       socket.end('FinTerm is currently at capacity. Please try again later.\r\n');
       return;
     }
@@ -100,100 +104,202 @@ const terminalServer = tls.createServer(
     const sessionHome = fs.mkdtempSync(path.join(os.tmpdir(), 'finterm-session-'));
     fs.chmodSync(sessionHome, 0o700);
 
-    const command = `${shellQuote(process.execPath)} ${shellQuote(cliPath)}`;
-    const sessionEnv: NodeJS.ProcessEnv = {
-      ...process.env,
-      HOME: sessionHome,
-      USER: 'finterm',
-      LOGNAME: 'finterm',
-      TERM: 'xterm-256color',
-      COLORTERM: 'truecolor',
-      COLUMNS: '100',
-      LINES: '32',
-      FINTERM_URL: `http://${API_HOST}:${API_PORT}`,
-      FINTERM_REMOTE_SESSION: '1',
-    };
+    let bridge: ChildProcessWithoutNullStreams | undefined;
+    let bridgeOutput = '';
+    let pendingClientInput = '';
+    let bufferedClientInput = '';
+    let columns = 80;
+    let rows = 24;
+    let finalized = false;
+    let sizeNegotiated = false;
 
-    const session = spawn(
-      PTY_PROGRAM,
-      ['-q', '-e', '-f', '-c', command, '/dev/null'],
-      {
-        cwd: PROJECT_ROOT,
-        env: sessionEnv,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      },
-    );
-
-    activeSessions.add(session);
     activeSockets.add(socket);
     socket.setKeepAlive(true);
     socket.setTimeout(IDLE_TIMEOUT_MS);
 
-    let finalized = false;
-    let forceKillTimer: NodeJS.Timeout | undefined;
+    const sendBridgeMessage = (message: Record<string, unknown>) => {
+      if (!bridge || bridge.stdin.destroyed) return;
+      bridge.stdin.write(`${JSON.stringify(message)}\n`);
+    };
+
+    const deliverClientInput = (data: string) => {
+      if (!data) return;
+      if (bridge) {
+        sendBridgeMessage({
+          type: 'input',
+          data: Buffer.from(data, 'latin1').toString('base64'),
+        });
+      } else {
+        bufferedClientInput += data;
+        if (bufferedClientInput.length > 65_536) {
+          socket.destroy(new Error('Initial terminal input exceeded the session limit.'));
+        }
+      }
+    };
+
+    const startBridge = () => {
+      if (bridge || finalized || socket.destroyed) return;
+      clearTimeout(startTimer);
+
+      const sessionEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOME: sessionHome,
+        USER: 'finterm',
+        LOGNAME: 'finterm',
+        TERM: 'xterm-256color',
+        COLORTERM: 'truecolor',
+        COLUMNS: String(columns),
+        LINES: String(rows),
+        FINTERM_COLUMNS: String(columns),
+        FINTERM_ROWS: String(rows),
+        FINTERM_URL: `http://${API_HOST}:${API_PORT}`,
+        FINTERM_REMOTE_SESSION: '1',
+        FINTERM_SIZE_QUERY: sizeNegotiated ? '1' : '0',
+      };
+
+      bridge = spawn(PYTHON_EXECUTABLE, ['-u', PTY_BRIDGE, process.execPath, cliPath, PROJECT_ROOT], {
+        cwd: PROJECT_ROOT,
+        env: sessionEnv,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      activeSessions.add(bridge);
+
+      bridge.stdout.setEncoding('utf8');
+      bridge.stdout.on('data', (chunk: string) => {
+        bridgeOutput += chunk;
+        let newline = bridgeOutput.indexOf('\n');
+        while (newline >= 0) {
+          const line = bridgeOutput.slice(0, newline);
+          bridgeOutput = bridgeOutput.slice(newline + 1);
+          newline = bridgeOutput.indexOf('\n');
+          if (!line) continue;
+
+          try {
+            const message = JSON.parse(line) as { type?: string; data?: string };
+            if (message.type === 'output' && message.data && !socket.destroyed) {
+              const output = Buffer.from(message.data, 'base64');
+              if (!socket.write(output)) bridge?.stdout.pause();
+            } else if (message.type === 'exit' && !socket.destroyed) {
+              socket.end();
+            }
+          } catch {
+            // Ignore malformed bridge frames; never forward control data to the client.
+          }
+        }
+      });
+
+      socket.on('drain', () => bridge?.stdout.resume());
+      bridge.stderr.resume();
+      bridge.stderr.on('data', () => {
+        // Do not log session data. PTY application output is carried on bridge.stdout.
+      });
+
+      bridge.stdin.on('error', () => {
+        // The bridge may close its control channel while the TLS socket is disconnecting.
+      });
+      bridge.once('error', () => {
+        if (!socket.destroyed) {
+          socket.end('\r\nUnable to start the FinTerm terminal session.\r\n');
+        }
+        finalize();
+      });
+      bridge.once('close', () => {
+        if (!socket.destroyed) socket.end();
+        finalize();
+      });
+
+      if (bufferedClientInput) {
+        const initialInput = bufferedClientInput;
+        bufferedClientInput = '';
+        deliverClientInput(initialInput);
+      }
+    };
 
     const finalize = () => {
       if (finalized) return;
       finalized = true;
-      if (forceKillTimer) clearTimeout(forceKillTimer);
-      activeSessions.delete(session);
+      clearTimeout(startTimer);
       activeSockets.delete(socket);
+      if (bridge) {
+        activeSessions.delete(bridge);
+        if (!bridge.killed && bridge.exitCode === null) {
+          sendBridgeMessage({ type: 'close' });
+          bridge.kill('SIGTERM');
+        }
+      }
       fs.rmSync(sessionHome, { recursive: true, force: true });
     };
 
-    const terminateSession = () => {
-      if (session.exitCode !== null || session.signalCode !== null) {
-        finalize();
+    const processClientData = (chunk: Buffer) => {
+      pendingClientInput += chunk.toString('latin1');
+      if (pendingClientInput.length > 65_536) {
+        socket.destroy(new Error('Terminal input exceeded the session limit.'));
         return;
       }
-      session.kill('SIGHUP');
-      forceKillTimer = setTimeout(() => {
-        if (session.exitCode === null && session.signalCode === null) {
-          session.kill('SIGKILL');
+
+      let input = '';
+      let cursor = 0;
+      let foundSize = false;
+      SIZE_RESPONSE.lastIndex = 0;
+
+      for (const match of pendingClientInput.matchAll(SIZE_RESPONSE)) {
+        const matchIndex = match.index ?? 0;
+        input += pendingClientInput.slice(cursor, matchIndex);
+        cursor = matchIndex + match[0].length;
+        foundSize = true;
+
+        const reportedRows = Number(match[1]);
+        const reportedColumns = Number(match[2]);
+        if (
+          Number.isInteger(reportedRows) &&
+          Number.isInteger(reportedColumns) &&
+          reportedRows >= 8 &&
+          reportedRows <= 200 &&
+          reportedColumns >= 20 &&
+          reportedColumns <= 500
+        ) {
+          rows = reportedRows;
+          columns = reportedColumns;
+          sizeNegotiated = true;
+          if (bridge) {
+            sendBridgeMessage({ type: 'resize', rows, cols: columns });
+          }
         }
-      }, 2_000);
-      forceKillTimer.unref();
+      }
+      input += pendingClientInput.slice(cursor);
+
+      const partialResponse = input.lastIndexOf(`${ESC}[8;`);
+      if (
+        partialResponse >= 0 &&
+        !SIZE_RESPONSE_COMPLETE.test(input.slice(partialResponse))
+      ) {
+        deliverClientInput(input.slice(0, partialResponse));
+        pendingClientInput = input.slice(partialResponse);
+      } else {
+        deliverClientInput(input);
+        pendingClientInput = '';
+      }
+
+      if (foundSize && !bridge) startBridge();
     };
 
-    session.stdout?.on('data', (chunk: Buffer) => {
-      if (!socket.destroyed && !socket.write(chunk)) session.stdout?.pause();
-    });
-    session.stderr?.on('data', (chunk: Buffer) => {
-      if (!socket.destroyed && !socket.write(chunk)) session.stderr?.pause();
-    });
-    socket.on('drain', () => {
-      session.stdout?.resume();
-      session.stderr?.resume();
-    });
-
-    socket.on('data', (chunk) => {
-      if (session.stdin && !session.stdin.destroyed && !session.stdin.write(chunk)) {
-        socket.pause();
-      }
-    });
-    session.stdin?.on('drain', () => socket.resume());
+    socket.on('data', processClientData);
 
     socket.on('timeout', () => {
       if (!socket.destroyed) {
         socket.end('\r\nSession closed due to inactivity.\r\n');
       }
-      terminateSession();
-    });
-
-    socket.on('close', terminateSession);
-    socket.on('error', terminateSession);
-
-    session.once('error', () => {
-      if (!socket.destroyed) {
-        socket.end('\r\nUnable to start the FinTerm terminal session.\r\n');
-      }
       finalize();
     });
 
-    session.once('close', () => {
-      finalize();
-      if (!socket.destroyed) socket.end();
-    });
+    socket.on('close', finalize);
+    socket.on('error', finalize);
+
+    // Ask xterm-compatible terminal emulators for their current character-cell size.
+    // Unsupported terminals use an 80x24 fallback and can still use the TUI.
+    const startTimer = setTimeout(startBridge, 1000);
+    startTimer.unref();
+    socket.write(SIZE_QUERY);
   },
 );
 

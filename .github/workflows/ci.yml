@@ -21,6 +21,9 @@ jobs:
         with:
           node-version: 24
 
+      - name: Verify Python PTY runtime
+        run: python3 --version
+
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
