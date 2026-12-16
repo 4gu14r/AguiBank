@@ -106,6 +106,8 @@ openssl s_client -connect "$($FinTermHost):$FinTermPort" -servername $FinTermHos
 
 Quando o gateway aceitar a conexão, ele mostrará o banner **FINTERM | BASIC TLS MODE** e o prompt **finterm>**.
 
+Depois de cada comando, o shell limpa a tela antes de mostrar o resultado, mantendo a resposta atual em destaque.
+
 ## 5. Conecte pela TUI no Windows
 
 O cliente interativo é um único arquivo. No Windows, basta ter Node.js **24.12.0 ou superior**; não é preciso clonar o projeto, instalar npm ou baixar as dependências.
@@ -115,6 +117,17 @@ Baixe o cliente:
 ~~~powershell
 Invoke-WebRequest -Uri "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -OutFile "$env:TEMP\finterm-connect.mjs"
 ~~~
+
+**No CMD.exe (Prompt de Comando)**, use a sintaxe própria do CMD:
+
+~~~cmd
+curl.exe -fL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -o "%TEMP%\finterm-connect.mjs"
+set "FINTERM_HOST=seu-host-publico"
+set "FINTERM_PORT=13037"
+node "%TEMP%\finterm-connect.mjs" %FINTERM_HOST% %FINTERM_PORT% --insecure
+~~~
+
+Os comandos com **Invoke-WebRequest** e **$env:TEMP** são exclusivos do PowerShell. O CMD deve ser executado diretamente em um terminal interativo com suporte a ANSI/VT e entrada raw; o CMD dentro do Windows Terminal é recomendado. Terminais antigos, saídas redirecionadas e consoles de IDE podem não fornecer os recursos exigidos por uma TUI. Nesses ambientes, use o modo básico OpenSSL.
 
 Conecte ao hostname e à porta públicos:
 
