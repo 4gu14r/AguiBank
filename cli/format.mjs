@@ -46,7 +46,7 @@ export function renderPanel(title, lines, width = terminalWidth(), tone = 'cyan'
   const heading = ` ${terminalText(title)} `;
   const top = `+-${heading}${'-'.repeat(Math.max(0, inner - heading.length - 1))}+`;
   const bottom = `+${'-'.repeat(inner)}+`;
-  const body = lines.flatMap((line) => String(line).split(/\\r?\\n/)).map((line) => {
+  const body = lines.flatMap((line) => String(line).split(/\r?\n/)).map((line) => {
     const visible = stripAnsi(line);
     const contentWidth = inner - 2;
     const rendered = visible.length > contentWidth ? fit(visible, contentWidth) : line;
