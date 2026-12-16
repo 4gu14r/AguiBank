@@ -12,11 +12,12 @@ if (simple) args.splice(simpleIndex, 1);
 const [host, rawPort, ...commandArgs] = args;
 const port = Number(rawPort);
 if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
-  process.stderr.write(
-    'Usage: node connect.mjs <host> <port> [--insecure] [--simple <command> ...]' +
-    'Interactive: node connect.mjs terminal.example.com 13037 --insecure' +
-    'Simple: node connect.mjs terminal.example.com 13037 --insecure --simple dashboard\\n',
-  );
+  process.stderr.write([
+    'Usage: node connect.mjs <host> <port> [--insecure] [--simple <command> ...]',
+    'Interactive: node connect.mjs terminal.example.com 13037 --insecure',
+    'Simple: node connect.mjs terminal.example.com 13037 --insecure --simple dashboard',
+    '',
+  ].join(String.fromCharCode(10)));
   process.exit(2);
 }
 
