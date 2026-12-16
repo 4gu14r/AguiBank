@@ -279,7 +279,7 @@ export function attachOpenSslShell(socket: TLSSocket, apiBaseUrl: string): void 
     }
   };
 
-  socket.write(BANNER);
+  socket.write(`${CLEAR_SCREEN}${BANNER}`);
 
   socket.on('data', (chunk) => {
     inputBuffer += chunk.toString('utf8');
