@@ -54,7 +54,6 @@ export function renderPanel(title, lines, width = terminalWidth(), tone = 'cyan'
     const style = line.match(/\x1b\[[0-9;]*m/)?.[0] || '';
     return `| ${style}${clipped}${style ? ANSI.reset : ''}${' '.repeat(Math.max(0, contentWidth - renderedWidth))} |`;
   });
-  });
   return [
     color(top, tone),
     ...body,
