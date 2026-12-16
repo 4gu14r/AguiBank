@@ -7,7 +7,7 @@ server is started.
 
 ## Requirements
 
-- Node.js 22 or newer and npm.
+- Node.js 24.12 or newer and npm.
 - OpenSSL, used to generate a local development certificate.
 - util-linux `script`, used to allocate a pseudo-terminal for every client.
 - A TCP tunnel or hosting provider that forwards the public TCP port to
