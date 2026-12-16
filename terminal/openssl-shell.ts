@@ -107,7 +107,9 @@ export function attachOpenSslShell(socket: TLSSocket, apiBaseUrl: string): void 
   let commandQueue = Promise.resolve();
 
   const send = (content: string) => {
-    if (!socket.destroyed) socket.write(`${content}\r\n\r\n${PROMPT}`);
+    if (socket.destroyed) return;
+    const terminalOutput = content.replace(/\r?\n/g, '\r\n');
+    socket.write(`${terminalOutput}\r\n\r\n${PROMPT}`);
   };
 
   const closeShell = (message: string) => {
