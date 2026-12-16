@@ -290,13 +290,16 @@ async function runInteractiveTui() {
     token: saved?.token || null,
     userName: saved?.name || '',
     userEmail: saved?.email || '',
+    authEmail: saved?.email || '',
     registerMode: false,
     authFocus: 0,
     authName: '',
     authEmail: '',
     authPass: '',
-    activeTab: 0, // 0: Visao Geral, 1: Lancamentos, 2: Novo, 3: Contas
+    activeTab: 0, // 0: Overview, 1: Transactions, 2: New, 3: Accounts, 4: Budgets
     selectedTxIdx: 0,
+    selectedAccountIdx: 0,
+    accountListMode: false,
     txFocus: 0, // 0: conta, 1: cat, 2: desc, 3: valor, 4: data
     txType: 'DESPESA',
     txAccountIdx: 0,
@@ -325,6 +328,8 @@ async function runInteractiveTui() {
       state.status = `Erro: ${err.message}`;
       if (String(err.message).includes('401') || String(err.message).toLowerCase().startsWith('sess')) {
         state.token = null;
+        state.userName = '';
+        fs.rmSync(SESSION_FILE, { force: true });
       }
     }
   }
@@ -357,7 +362,7 @@ async function runInteractiveTui() {
       return;
     }
 
-    const tabs = ['[F1] Visao Geral', '[F2] Lancamentos', '[F3] + Novo', '[F4] Contas']
+    const tabs = ['[F1] Visao Geral', '[F2] Lancamentos', '[F3] + Novo', '[F4] Contas', '[F7] Orcamentos']
       .map((label, i) => (i === state.activeTab ? `${ANSI.bgCyan}${ANSI.bold} ${label} ${ANSI.reset}` : ` ${label} `))
       .join('  ');
 
@@ -453,11 +458,13 @@ async function runInteractiveTui() {
           w,
         ),
       );
-    } else {
-      const accLines = d.accounts.map(
-        (a) => `#${a.id} | ${padRight(a.name, 24)} | ${padRight(a.type, 13)} | ${ANSI.cyan}${padLeft(brl(a.balance), 16)}${ANSI.reset}`,
-      );
-      out.push(box('Suas Contas', accLines, w));
+    } else if (state.activeTab === 3) {
+      const accLines = d.accounts.map((a, idx) => {
+        const selected = idx === state.selectedAccountIdx;
+        const marker = selected ? `${ANSI.cyan}>${ANSI.reset}` : ' ';
+        return `${marker} #${a.id} | ${padRight(a.name, 24)} | ${padRight(a.type, 13)} | ${ANSI.cyan}${padLeft(brl(a.balance), 16)}${ANSI.reset}`;
+      });
+      out.push(box(state.accountListMode ? 'Suas Contas - Lista selecionada' : 'Suas Contas', accLines.length ? accLines : ['Nenhuma conta cadastrada.'], w));
 
       const f = (idx, label, val) => {
         const active = state.accFocus === idx;
@@ -472,18 +479,31 @@ async function runInteractiveTui() {
             f(2, 'Saldo Inicial', state.accBalance),
             f(3, 'Teto Categoria', state.budgetCat),
             f(4, 'Teto Valor', state.budgetLimit),
-            `${ANSI.dim}[Tab] Campos  [Enter] Salvar Conta (campos 0-2) ou Teto (campos 3-4)${ANSI.reset}`,
+            `${ANSI.dim}[Tab] Navegar  [Enter] Proximo/Salvar  [F8] Focar lista/formulario  [Del] Excluir conta selecionada${ANSI.reset}`,
           ],
           w,
         ),
       );
+    } else {
+      const budgetLines = (d.budgets || []).map((budget) => {
+        const expense = (d.expensesByCategory || []).find((item) => item.category.toLowerCase() === budget.category.toLowerCase());
+        const spent = Number(expense?.total || 0);
+        const ratio = budget.limitAmount > 0 ? Math.min(1, spent / budget.limitAmount) : 0;
+        const barWidth = Math.max(8, Math.min(24, w - 52));
+        const filled = Math.round(ratio * barWidth);
+        const tone = ratio >= 1 ? ANSI.red : ratio >= 0.8 ? ANSI.yellow : ANSI.green;
+        const bar = `${tone}${'#'.repeat(filled)}${ANSI.dim}${'.'.repeat(barWidth - filled)}${ANSI.reset}`;
+        return `${padRight(budget.category, 20)} ${padLeft(brl(spent), 14)} / ${padLeft(brl(budget.limitAmount), 14)} ${bar} ${(ratio * 100).toFixed(0)}%`;
+      });
+      out.push(box('Limites por categoria', budgetLines.length ? budgetLines : ['Nenhum orcamento cadastrado. Use F4 para definir um teto.'], w));
+      out.push(box('Como ler', ['Verde: dentro do limite', 'Amarelo: 80% ou mais do limite', 'Vermelho: limite atingido ou ultrapassado'], w));
     }
 
     out.push(
       `${ANSI.yellow} ${state.status}${ANSI.reset}`,
     );
     out.push(
-      `${ANSI.dim} [Tab] Navegar  [F1-F4] Abas  [F5] Atualizar  [Esc] Sair${ANSI.reset}`,
+      `${ANSI.dim} [F1] Visao Geral [F2] Lancamentos [F3] Novo [F4] Contas [F5] Atualizar [F6] Receita/Despesa [F7] Orcamentos [F8] Foco lista/form [F9] Logout [Esc] Sair${ANSI.reset}`,
     );
 
     writeScreen(out, w, h);
@@ -528,7 +548,8 @@ async function runInteractiveTui() {
         return;
       }
       if (key.name === 'tab' || key.name === 'down') {
-        state.authFocus = (state.authFocus + 1) % (maxFocus + 1);
+        const direction = key.name === 'tab' && key.shift ? -1 : 1;
+        state.authFocus = (state.authFocus + direction + maxFocus + 1) % (maxFocus + 1);
         render();
         return;
       }
@@ -537,7 +558,14 @@ async function runInteractiveTui() {
         render();
         return;
       }
+      if (key.name === 'return' && state.authFocus < maxFocus) {
+        state.authFocus += 1;
+        render();
+        return;
+      }
       if (key.name === 'return') {
+        state.status = 'Autenticando...';
+        render();
         try {
           const endpoint = state.registerMode ? '/api/v1/auth/register' : '/api/v1/auth/login';
           const body = state.registerMode
@@ -574,8 +602,21 @@ async function runInteractiveTui() {
     if (key.name === 'f1') { state.activeTab = 0; render(); return; }
     if (key.name === 'f2') { state.activeTab = 1; render(); return; }
     if (key.name === 'f3') { state.activeTab = 2; render(); return; }
-    if (key.name === 'f4') { state.activeTab = 3; render(); return; }
+    if (key.name === 'f4') { state.activeTab = 3; state.accountListMode = false; render(); return; }
     if (key.name === 'f5') { await refresh(); render(); return; }
+    if (key.name === 'f7') { state.activeTab = 4; render(); return; }
+    if (key.name === 'f8' && state.activeTab === 3) { state.accountListMode = !state.accountListMode; render(); return; }
+    if (key.name === 'f9') {
+      fs.rmSync(SESSION_FILE, { force: true });
+      state.token = null;
+      state.userName = '';
+      state.authPass = '';
+      state.registerMode = false;
+      state.authFocus = 0;
+      state.status = 'Sessao encerrada. Entre novamente.';
+      render();
+      return;
+    }
     if (key.name === 'f6' && state.activeTab === 2) {
       state.txType = state.txType === 'DESPESA' ? 'RECEITA' : 'DESPESA';
       render();
@@ -613,7 +654,8 @@ async function runInteractiveTui() {
 
     if (state.activeTab === 2 && state.dashboard) {
       if (key.name === 'tab' || key.name === 'down') {
-        state.txFocus = (state.txFocus + 1) % 5;
+        const direction = key.name === 'tab' && key.shift ? -1 : 1;
+        state.txFocus = (state.txFocus + direction + 5) % 5;
         render();
         return;
       }
@@ -625,6 +667,11 @@ async function runInteractiveTui() {
       if (state.txFocus === 0 && (key.name === 'right' || key.name === 'left')) {
         const len = state.dashboard.accounts.length || 1;
         state.txAccountIdx = (state.txAccountIdx + (key.name === 'right' ? 1 : len - 1)) % len;
+        render();
+        return;
+      }
+      if (key.name === 'return' && state.txFocus < 4) {
+        state.txFocus += 1;
         render();
         return;
       }
@@ -669,8 +716,34 @@ async function runInteractiveTui() {
     }
 
     if (state.activeTab === 3) {
+      if (state.accountListMode) {
+        const accounts = state.dashboard.accounts;
+        if ((key.name === 'down' || key.name === 'up') && accounts.length > 0) {
+          const delta = key.name === 'down' ? 1 : -1;
+          state.selectedAccountIdx = (state.selectedAccountIdx + delta + accounts.length) % accounts.length;
+          render();
+          return;
+        }
+        if (key.name === 'return') { state.accountListMode = false; state.accFocus = 0; render(); return; }
+        if (key.name === 'delete' && accounts[state.selectedAccountIdx]) {
+          const selected = accounts[state.selectedAccountIdx];
+          try {
+            await apiRequest(`/api/v1/accounts/${selected.id}`, { method: 'DELETE', token: state.token });
+            state.selectedAccountIdx = Math.max(0, state.selectedAccountIdx - 1);
+            await refresh();
+            state.status = `Conta #${selected.id} excluida.`;
+          } catch (err) {
+            state.status = `Erro: ${err.message}`;
+          }
+          render();
+          return;
+        }
+        if (key.name === 'tab' || key.name === 'f8') { state.accountListMode = false; render(); return; }
+        return;
+      }
       if (key.name === 'tab' || key.name === 'down') {
-        state.accFocus = (state.accFocus + 1) % 5;
+        const direction = key.name === 'tab' && key.shift ? -1 : 1;
+        state.accFocus = (state.accFocus + direction + 5) % 5;
         render();
         return;
       }
@@ -684,9 +757,14 @@ async function runInteractiveTui() {
         render();
         return;
       }
+      if (key.name === 'return' && (state.accFocus === 0 || state.accFocus === 1 || state.accFocus === 3)) {
+        state.accFocus += 1;
+        render();
+        return;
+      }
       if (key.name === 'return') {
         try {
-          if (state.accFocus <= 2) {
+          if (state.accFocus === 2) {
             await apiRequest('/api/v1/accounts', {
               method: 'POST',
               token: state.token,
