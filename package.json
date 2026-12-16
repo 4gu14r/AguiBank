@@ -1,13 +1,18 @@
 {
   "name": "finterm",
   "version": "1.0.0",
-  "description": "FinTerm — Gerenciador Financeiro inspirado em CLI com suporte a múltiplas contas, lançamentos e orçamentos",
+  "description": "FinTerm — Terminal-first personal finance manager with remote TLS access",
   "type": "module",
+  "engines": {
+    "node": ">=24.12.0"
+  },
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "tsx terminal-server.ts",
+    "start": "tsx terminal-server.ts",
+    "tls:generate": "sh scripts/generate-dev-cert.sh",
     "build": "vite build",
-    "start": "node server.ts",
-    "lint": "tsc --noEmit && eslint ."
+    "lint": "tsc --noEmit && eslint .",
+    "test": "tsx --test"
   },
   "dependencies": {
     "@eslint/js": "^10.0.1",
@@ -26,6 +31,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5",
+    "tsx": "^4.19.2",
     "typescript-eslint": "^8.76.0",
     "vite": "^8.4.4"
   },
@@ -34,7 +40,6 @@
     "@types/ejs": "^3.1.5",
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.2",
-    "tsx": "^4.19.2",
     "typescript": "^5.7.2"
   }
 }

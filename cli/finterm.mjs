@@ -20,6 +20,8 @@ const ANSI = {
   clear: '\x1b[2J\x1b[H',
   hideCursor: '\x1b[?25l',
   showCursor: '\x1b[?25h',
+  enterAltScreen: '\x1b[?1049h',
+  exitAltScreen: '\x1b[?1049l',
 };
 
 function brl(value) {
@@ -213,6 +215,8 @@ async function runInteractiveTui() {
     token: saved?.token || null,
     userName: saved?.name || '',
     userEmail: saved?.email || '',
+    authMenu: !saved?.token,
+    authMenuChoice: '',
     registerMode: false,
     authFocus: 0,
     authName: '',
@@ -255,6 +259,25 @@ async function runInteractiveTui() {
   function render() {
     const w = Math.max(72, Math.min(110, process.stdout.columns || 82));
     const out = [ANSI.clear];
+
+    if (!state.token && state.authMenu) {
+      const menu = [
+        `${ANSI.bold}${ANSI.cyan}================================${ANSI.reset}`,
+        `${ANSI.bold}${ANSI.cyan}             FINTERM${ANSI.reset}`,
+        `${ANSI.bold}${ANSI.cyan}================================${ANSI.reset}`,
+        '',
+        '1) Login',
+        '2) Registrar',
+        '0) Sair',
+        '',
+        `Escolha uma opcao: ${state.authMenuChoice}`,
+        '',
+        `${ANSI.dim}[Digite 1, 2 ou 0 e pressione Enter]${ANSI.reset}`,
+      ];
+      out.push(menu.join('\n'));
+      process.stdout.write(out.join('\n') + '\n');
+      return;
+    }
 
     if (!state.token) {
       const modeTitle = state.registerMode ? 'Criar Nova Conta' : 'Entrar na Sua Conta';
@@ -417,14 +440,17 @@ async function runInteractiveTui() {
 
   readline.emitKeypressEvents(process.stdin);
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
-  process.stdout.write(ANSI.hideCursor);
+  if (process.stdout.isTTY) {
+    process.stdout.write(ANSI.enterAltScreen + ANSI.hideCursor);
+  }
   process.stdout.on('resize', render);
   render();
 
   const cleanupAndExit = () => {
     if (process.stdin.isTTY) process.stdin.setRawMode(false);
-    process.stdout.write(ANSI.showCursor + ANSI.clear);
-    process.exit(0);
+    process.stdout.off('resize', render);
+    const restoreTerminal = ANSI.showCursor + ANSI.clear + ANSI.exitAltScreen;
+    process.stdout.write(restoreTerminal, () => process.exit(0));
   };
 
   process.stdin.on('keypress', async (str, key) => {
@@ -433,7 +459,47 @@ async function runInteractiveTui() {
       return;
     }
     if (key.name === 'escape') {
+      if (!state.token && !state.authMenu) {
+        state.authMenu = true;
+        state.authMenuChoice = '';
+        state.status = 'Selecione Login ou Cadastro';
+        render();
+        return;
+      }
       cleanupAndExit();
+      return;
+    }
+
+    if (!state.token && state.authMenu) {
+      if (key.name === 'backspace') {
+        state.authMenuChoice = '';
+        render();
+        return;
+      }
+      if (key.name === 'return') {
+        const choice = state.authMenuChoice;
+        state.authMenuChoice = '';
+        if (choice === '1') {
+          state.registerMode = false;
+          state.authFocus = 0;
+          state.authMenu = false;
+        } else if (choice === '2') {
+          state.registerMode = true;
+          state.authFocus = 0;
+          state.authMenu = false;
+        } else if (choice === '0') {
+          cleanupAndExit();
+          return;
+        } else {
+          state.status = 'Digite 1, 2 ou 0 e pressione Enter';
+        }
+        render();
+        return;
+      }
+      if (str && /^[012]$/.test(str)) {
+        state.authMenuChoice = str;
+        render();
+      }
       return;
     }
 
@@ -464,6 +530,7 @@ async function runInteractiveTui() {
             : { email: state.authEmail, password: state.authPass };
           const res = await apiRequest(endpoint, { method: 'POST', body });
           state.token = res.token;
+          state.authMenu = false;
           state.userName = res.name;
           state.userEmail = res.email;
           saveSession(res);
