@@ -165,7 +165,7 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
     assert.match(terminalOutput, /E-mail:/);
     assert.match(terminalOutput, /Senha:/);
     assert.doesNotMatch(terminalOutput, /Escolha uma opcao/);
-    assert.doesNotMatch(terminalOutput, /1\\) Login/);
+    assert.doesNotMatch(terminalOutput, /1\) Login/);
     assert.ok(terminalOutput.includes('\\u001b[?1049h'), 'alternate screen should be enabled');
 
     // F2 switches to registration and back while the client is in raw mode.
