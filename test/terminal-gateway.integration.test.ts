@@ -133,12 +133,14 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
     let requestedColumns = 120;
     client.on('data', (chunk: string) => {
       terminalOutput += chunk;
-      const queries = chunk.match(SIZE_QUERY_PATTERN)?.length || 0;
-      for (let index = 0; index < queries; index += 1) {
-        client?.write(`\u001b[8;${requestedRows};${requestedColumns}t`);
-      }
     });
 
+    await waitUntil(
+      () => terminalOutput.includes(`${ESC}[18t`),
+      5_000,
+      'gateway terminal size query',
+    );
+    client.write(`${ESC}[8;${requestedRows};${requestedColumns}t`);
     const hasFullWidthBorder = (width: number) =>
       terminalOutput.split(/\r?\n/).some((line) => {
         const visible = line.replace(ANSI_PATTERN, '');
