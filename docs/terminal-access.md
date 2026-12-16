@@ -58,7 +58,7 @@ certificate and configure `TLS_CERT_PATH` and `TLS_KEY_PATH`.
 On connection, FinTerm asks xterm-compatible terminal emulators for their
 current character-cell size. It then creates a pseudo-terminal at that size and
 updates it when the terminal reports a resize. Terminals that do not answer the
-size query use an 80x24-compatible fallback layout. Each TUI redraw fills the
+size query use an 80x24 fallback layout. Each TUI redraw fills the
 available screen and uses ASCII borders/text for compatibility with Windows
 console code pages and Unix terminals. The first screen is the Login / Register
 / Exit menu. The TUI itself handles authentication and financial operations
