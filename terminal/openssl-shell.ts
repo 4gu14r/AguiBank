@@ -109,7 +109,7 @@ export function attachOpenSslShell(socket: TLSSocket, apiBaseUrl: string): void 
   const send = (content: string) => {
     if (socket.destroyed) return;
     const terminalOutput = content.replace(/\r?\n/g, '\r\n');
-    socket.write(`${terminalOutput}\r\n\r\n${PROMPT}`);
+    socket.write(`${CLEAR_SCREEN}${terminalOutput}\r\n\r\n${PROMPT}`);
   };
 
   const closeShell = (message: string) => {
@@ -318,6 +318,7 @@ export function attachOpenSslShell(socket: TLSSocket, apiBaseUrl: string): void 
   });
 }
 
+const CLEAR_SCREEN = '\x1b[2J\x1b[H';
 const PROMPT = 'finterm> ';
 
 const BANNER = [
