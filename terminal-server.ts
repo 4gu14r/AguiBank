@@ -58,8 +58,8 @@ process.env.API_HOST = API_HOST;
 process.env.API_PORT = String(API_PORT);
 process.env.PORT = String(API_PORT);
 
-const { apiServer, serverReady } = await import('./server.ts');
-await serverReady;
+const apiModule = await import('./server.ts');
+await apiModule.serverReady;
 
 const tlsKey = requiredFile('TLS_KEY_PATH', 'certs/key.pem');
 const tlsCert = requiredFile('TLS_CERT_PATH', 'certs/cert.pem');
@@ -229,7 +229,7 @@ function shutdown(): void {
     }
   }
   terminalServer.close();
-  apiServer?.close();
+  apiModule.apiServer?.close();
 }
 
 process.once('SIGINT', shutdown);
