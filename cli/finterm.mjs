@@ -285,8 +285,6 @@ async function runInteractiveTui() {
     token: saved?.token || null,
     userName: saved?.name || '',
     userEmail: saved?.email || '',
-    authMenu: !saved?.token,
-    authMenuChoice: '',
     registerMode: false,
     authFocus: 0,
     authName: '',
@@ -330,22 +328,6 @@ async function runInteractiveTui() {
     const w = Math.max(20, process.stdout.columns || 80);
     const h = Math.max(8, process.stdout.rows || 24);
     const out = [ANSI.clear];
-
-    if (!state.token && state.authMenu) {
-      const menu = [
-        '',
-        '1) Login',
-        '2) Registrar',
-        '0) Sair',
-        '',
-        `Escolha uma opcao: ${state.authMenuChoice}`,
-        '',
-        `${ANSI.dim}[Digite 1, 2 ou 0 e pressione Enter]${ANSI.reset}`,
-      ];
-      out.push(box('FINTERM', menu, w));
-      writeScreen(out, w, h, true);
-      return;
-    }
 
     if (!state.token) {
       const modeTitle = state.registerMode ? 'Criar Nova Conta' : 'Entrar na Sua Conta';
@@ -514,16 +496,7 @@ async function runInteractiveTui() {
   process.stdout.on('resize', render);
   render();
 
-  const resizeQueryTimer =
-    process.env.FINTERM_REMOTE_SESSION === '1' && process.env.FINTERM_SIZE_QUERY === '1'
-      ? setInterval(() => process.stdout.write('\x1b[18t'), 1500)
-      : undefined;
-  if (process.env.FINTERM_REMOTE_SESSION === '1' && process.env.FINTERM_SIZE_QUERY === '1') {
-    process.stdout.write('\x1b[18t');
-  }
-
   const cleanupAndExit = () => {
-    if (resizeQueryTimer) clearInterval(resizeQueryTimer);
     if (process.stdin.isTTY) process.stdin.setRawMode(false);
     process.stdout.off('resize', render);
     const restoreTerminal = ANSI.showCursor + ANSI.clear + ANSI.exitAltScreen;
@@ -536,47 +509,7 @@ async function runInteractiveTui() {
       return;
     }
     if (key.name === 'escape') {
-      if (!state.token && !state.authMenu) {
-        state.authMenu = true;
-        state.authMenuChoice = '';
-        state.status = 'Selecione Login ou Cadastro';
-        render();
-        return;
-      }
       cleanupAndExit();
-      return;
-    }
-
-    if (!state.token && state.authMenu) {
-      if (key.name === 'backspace') {
-        state.authMenuChoice = '';
-        render();
-        return;
-      }
-      if (key.name === 'return') {
-        const choice = state.authMenuChoice;
-        state.authMenuChoice = '';
-        if (choice === '1') {
-          state.registerMode = false;
-          state.authFocus = 0;
-          state.authMenu = false;
-        } else if (choice === '2') {
-          state.registerMode = true;
-          state.authFocus = 0;
-          state.authMenu = false;
-        } else if (choice === '0') {
-          cleanupAndExit();
-          return;
-        } else {
-          state.status = 'Digite 1, 2 ou 0 e pressione Enter';
-        }
-        render();
-        return;
-      }
-      if (str && /^[012]$/.test(str)) {
-        state.authMenuChoice = str;
-        render();
-      }
       return;
     }
 
@@ -607,7 +540,6 @@ async function runInteractiveTui() {
             : { email: state.authEmail, password: state.authPass };
           const res = await apiRequest(endpoint, { method: 'POST', body });
           state.token = res.token;
-          state.authMenu = false;
           state.userName = res.name;
           state.userEmail = res.email;
           saveSession(res);

@@ -148,7 +148,7 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
 
     try {
       await waitUntil(
-        () => terminalOutput.includes('Escolha uma opcao:') && hasFullWidthBorder(120),
+        () => terminalOutput.includes('Entrar na Sua Conta') && hasFullWidthBorder(120),
         10_000,
         'FinTerm authentication menu at the detected terminal width',
       );
@@ -160,11 +160,27 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
       throw new Error(`${String(error)}\\nGateway logs:\\n${gatewayLogs.slice(-1500)}\\nTerminal output:\\n${printableOutput}`, { cause: error });
     }
 
-    assert.match(terminalOutput, /FINTERM/);
-    assert.match(terminalOutput, /1\) Login/);
-    assert.match(terminalOutput, /2\) Registrar/);
-    assert.match(terminalOutput, /0\) Sair/);
+    assert.match(terminalOutput, /FinTerm - Access TLS/);
+    assert.match(terminalOutput, /Entrar na Sua Conta/);
+    assert.match(terminalOutput, /E-mail:/);
+    assert.match(terminalOutput, /Senha:/);
+    assert.doesNotMatch(terminalOutput, /Escolha uma opcao/);
+    assert.doesNotMatch(terminalOutput, /1\) Login/);
     assert.ok(terminalOutput.includes('\u001b[?1049h'), 'alternate screen should be enabled');
+
+    // F2 switches to registration and back while the client is in raw mode.
+    client.write('\u001bOQ');
+    await waitUntil(
+      () => terminalOutput.includes('Criar Nova Conta'),
+      3_000,
+      'F2 to switch from login to registration',
+    );
+    client.write('\u001bOQ');
+    await waitUntil(
+      () => terminalOutput.split('Entrar na Sua Conta').length > 2,
+      3_000,
+      'F2 to switch back to login',
+    );
     assert.equal(Buffer.from(terminalOutput, 'utf8').some((byte) => byte > 0x7f), false, 'TUI output should be ASCII-safe');
 
     requestedRows = 45;
@@ -175,7 +191,7 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
       5_000,
       'FinTerm TUI to redraw after a terminal resize',
     );
-    client.write('0\r');
+    client.write('\u001b');
     await waitUntil(
       () => terminalOutput.includes('\u001b[?1049l'),
       5_000,
