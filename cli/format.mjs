@@ -64,6 +64,17 @@ export function renderPanel(title, lines, width = terminalWidth(), tone = 'cyan'
 export function renderTable(columns, rows, width = terminalWidth()) {
   if (!columns.length) return '';
   const safeWidth = Math.max(60, width);
+
+  // Narrow terminals use one readable card per row instead of truncating important columns.
+  if (safeWidth < 100 && rows.length > 0) {
+    return rows.map((values, rowIndex) => {
+      const identifier = values[0] === undefined ? rowIndex + 1 : values[0];
+      const details = columns.map((column, index) =>
+        `${column.title}: ${values[index] ?? '-'}`,
+      );
+      return renderPanel(`Registro #${identifier}`, details, safeWidth, 'blue');
+    }).join('\\n\\n');
+  }
   const overhead = columns.length * 3 + 1;
   const cellSpace = Math.max(columns.length * 4, safeWidth - overhead);
   const minimumCellWidth = 4;
