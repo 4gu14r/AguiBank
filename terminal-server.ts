@@ -26,8 +26,10 @@ const IDLE_TIMEOUT_MS = parsePositiveInteger(
 );
 const PYTHON_EXECUTABLE = process.env.PYTHON_EXECUTABLE || 'python3';
 const PTY_BRIDGE = path.join(PROJECT_ROOT, 'terminal', 'pty_bridge.py');
-const SIZE_QUERY = '\u001b[18t';
-const SIZE_RESPONSE = /\u001b\[8;(\d{1,3});(\d{1,3})t/g;
+const ESC = String.fromCharCode(27);
+const SIZE_QUERY = `${ESC}[18t`;
+const SIZE_RESPONSE = new RegExp(`${ESC}\\\\[8;(\\\\d{1,3});(\\\\d{1,3})t`, 'g');
+const SIZE_RESPONSE_COMPLETE = new RegExp(`${ESC}\\\\[8;\\\\d{1,3};\\\\d{1,3}t`);
 
 function requiredFile(envName: string, defaultPath: string): Buffer {
   const filePath = path.resolve(PROJECT_ROOT, process.env[envName] || defaultPath);
@@ -110,7 +112,6 @@ const terminalServer = tls.createServer(
     let rows = 24;
     let finalized = false;
     let sizeNegotiated = false;
-    let startTimer: NodeJS.Timeout | undefined;
 
     activeSockets.add(socket);
     socket.setKeepAlive(true);
@@ -138,7 +139,7 @@ const terminalServer = tls.createServer(
 
     const startBridge = () => {
       if (bridge || finalized || socket.destroyed) return;
-      if (startTimer) clearTimeout(startTimer);
+      clearTimeout(startTimer);
 
       const sessionEnv: NodeJS.ProcessEnv = {
         ...process.env,
@@ -217,7 +218,7 @@ const terminalServer = tls.createServer(
     const finalize = () => {
       if (finalized) return;
       finalized = true;
-      if (startTimer) clearTimeout(startTimer);
+      clearTimeout(startTimer);
       activeSockets.delete(socket);
       if (bridge) {
         activeSessions.delete(bridge);
@@ -267,10 +268,10 @@ const terminalServer = tls.createServer(
       }
       input += pendingClientInput.slice(cursor);
 
-      const partialResponse = input.lastIndexOf('\u001b[8;');
+      const partialResponse = input.lastIndexOf(`${ESC}[8;`);
       if (
         partialResponse >= 0 &&
-        !/\u001b\[8;\d{1,3};\d{1,3}t/.test(input.slice(partialResponse))
+        !SIZE_RESPONSE_COMPLETE.test(input.slice(partialResponse))
       ) {
         deliverClientInput(input.slice(0, partialResponse));
         pendingClientInput = input.slice(partialResponse);
@@ -296,9 +297,9 @@ const terminalServer = tls.createServer(
 
     // Ask xterm-compatible terminal emulators for their current character-cell size.
     // Unsupported terminals use an 80x24 fallback and can still use the TUI.
-    socket.write(SIZE_QUERY);
-    startTimer = setTimeout(startBridge, 350);
+    const startTimer = setTimeout(startBridge, 350);
     startTimer.unref();
+    socket.write(SIZE_QUERY);
   },
 );
 
