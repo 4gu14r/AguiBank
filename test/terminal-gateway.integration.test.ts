@@ -113,6 +113,7 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
 
   let client: TLSSocket | undefined;
   let opensslClient: ChildProcess | undefined;
+  let rpcClient: TLSSocket | undefined;
   try {
     await waitUntil(
       () => gatewayLogs.includes('FinTerm terminal gateway listening'),
@@ -306,8 +307,90 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
       'OpenSSL shell close command',
     );
 
+    // The updated TUI runs locally and uses TLS only for API calls.
+    rpcClient = tls.connect({
+      host: '127.0.0.1',
+      port: terminalPort,
+      servername: 'localhost',
+      rejectUnauthorized: false,
+    });
+    rpcClient.setNoDelay(true);
+    await once(rpcClient, 'secureConnect');
+    rpcClient.setEncoding('utf8');
+    rpcClient.write('FINTERM-RPC/1\n');
+
+    let rpcBuffer = '';
+    let rpcSequence = 0;
+    const rpcPending = new Map<number, {
+      resolve: (response: { id: number; status: number; data: Record<string, unknown> | null }) => void;
+      reject: (error: Error) => void;
+    }>();
+    rpcClient.on('data', (chunk: string) => {
+      rpcBuffer += chunk;
+      let newline = rpcBuffer.indexOf('\n');
+      while (newline >= 0) {
+        const line = rpcBuffer.slice(0, newline).replace(/\r$/, '');
+        rpcBuffer = rpcBuffer.slice(newline + 1);
+        newline = rpcBuffer.indexOf('\n');
+        if (!line) continue;
+
+        const response = JSON.parse(line) as {
+          id: number;
+          status: number;
+          data: Record<string, unknown> | null;
+        };
+        const pending = rpcPending.get(response.id);
+        if (!pending) continue;
+        rpcPending.delete(response.id);
+        pending.resolve(response);
+      }
+    });
+
+    const rpcRequest = (
+      route: string,
+      options: { method?: string; token?: string; body?: unknown } = {},
+    ) => {
+      const id = ++rpcSequence;
+      return new Promise<{ id: number; status: number; data: Record<string, unknown> | null }>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          rpcPending.delete(id);
+          reject(new Error('Timed out waiting for TLS RPC response.'));
+        }, 10_000);
+        rpcPending.set(id, {
+          resolve: (response) => {
+            clearTimeout(timeout);
+            resolve(response);
+          },
+          reject,
+        });
+        rpcClient?.write(JSON.stringify({ id, route, ...options }) + '\n');
+      });
+    };
+
+    const rpcEmail = \`local-tui-\${Date.now()}@example.test\`;
+    const rpcRegistration = await rpcRequest('/api/v1/auth/register', {
+      method: 'POST',
+      body: {
+        name: 'Local TUI Test',
+        email: rpcEmail,
+        password: 'Password123!',
+      },
+    });
+    assert.equal(rpcRegistration.status, 201);
+    assert.equal(typeof rpcRegistration.data?.token, 'string');
+
+    const rpcToken = String(rpcRegistration.data?.token);
+    const rpcDashboard = await rpcRequest('/api/v1/dashboard', { token: rpcToken });
+    assert.equal(rpcDashboard.status, 200);
+    assert.ok(Array.isArray(rpcDashboard.data?.accounts));
+
+    const blockedRoute = await rpcRequest('https://example.com/');
+    assert.equal(blockedRoute.status, 403);
+
+
   } finally {
     client?.destroy();
+    rpcClient?.destroy();
     if (opensslClient) await stopChild(opensslClient);
     await stopChild(gateway);
     rmSync(temporaryDirectory, { recursive: true, force: true });
