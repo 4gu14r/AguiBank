@@ -4,7 +4,7 @@
 
 ### Seu controle financeiro. Direto no terminal.
 
-Uma aplicação de finanças pessoais com duas formas de uso: comandos de texto pelo OpenSSL ou uma interface interativa de tela cheia (TUI), acessível até mesmo pelo PowerShell do Windows.
+Uma aplicação de finanças pessoais com duas formas de uso: comandos de texto pelo OpenSSL ou uma interface interativa de tela cheia (TUI), executada localmente no computador do usuário.
 
 </div>
 
@@ -70,7 +70,7 @@ Para entender portas, TLS e o encaminhamento TCP pelo Portwarp, consulte também
 └──────────────────────────────┘
 ~~~
 
-O computador do usuário exibe a interface e envia as teclas. O servidor remoto autentica, processa os comandos e mantém os dados.
+O computador do usuário desenha a TUI e processa cada tecla localmente. O gateway TLS recebe chamadas RPC limitadas à API interna; o servidor autentica, executa as operações e mantém os dados. O modo OpenSSL continua recebendo comandos de texto diretamente.
 
 ## 🧰 Tecnologias
 
@@ -78,7 +78,7 @@ O computador do usuário exibe a interface e envia as teclas. O servidor remoto 
 - **TypeScript / JavaScript** — lógica da aplicação e do terminal.
 - **Express** — API interna.
 - **TLS / OpenSSL** — conexão remota criptografada.
-- **Python 3.9+** — ponte PTY usada pela experiência interativa no servidor.
+- **Python 3.9+** — ponte PTY mantida para compatibilidade com clientes interativos antigos.
 - **JSON local** — persistência atual dos dados.
 
 ## 🔐 Segurança em primeiro lugar
