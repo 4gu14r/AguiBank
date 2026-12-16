@@ -174,7 +174,7 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
     );
     assert.match(
       terminalOutput,
-      /\x1b\[\d+;1H\x1b\[2K/,
+      new RegExp(`${ESC}\\[\\d+;1H${ESC}\\[2K`),
       'subsequent TUI redraws should update changed rows instead of clearing the whole screen',
     );
     client.write('\u001bOQ');
@@ -202,7 +202,7 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
     );
     assert.doesNotMatch(
       oneKeyOutput,
-      /\x1b\[2J/,
+      `${ESC}[2J`,
       'typing one character should not clear the entire TUI',
     );
     assert.equal(Buffer.from(terminalOutput, 'utf8').some((byte) => byte > 0x7f), false, 'TUI output should be ASCII-safe');
