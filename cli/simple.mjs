@@ -96,7 +96,8 @@ async function askSecret(question) {
 function createRpc(socket) {
   let buffer = '';
   let nextId = 1;
-  let ready = false;
+  let terminalQueryHandled = false;
+  const sizeQuery = '\\x1b[18t';
   const pending = new Map();
 
   const rejectAll = (error) => {
@@ -204,26 +205,26 @@ export async function runSimpleClient(socket, args) {
 
     if (command === 'dashboard' || command === 'summary') {
       const dashboard = await request('GET', '/api/v1/dashboard');
-      stdout.write(renderDashboard(dashboard, session.name));
+      stdout.write(renderDashboard(dashboard, session.name) + '\\r\\n');
       return;
     }
 
     if (command === 'accounts') {
       const dashboard = await request('GET', '/api/v1/dashboard');
-      stdout.write(renderAccounts(dashboard.accounts));
+      stdout.write(renderAccounts(dashboard.accounts) + '\\r\\n');
       return;
     }
 
     if (command === 'transactions') {
       const limit = Math.max(1, Math.min(50, Number(values[0] || 20)));
       const dashboard = await request('GET', '/api/v1/dashboard');
-      stdout.write(renderTransactions(dashboard.recentTransactions.slice(0, limit)));
+      stdout.write(renderTransactions(dashboard.recentTransactions.slice(0, limit)) + '\\r\\n');
       return;
     }
 
     if (command === 'budgets') {
       const dashboard = await request('GET', '/api/v1/dashboard');
-      stdout.write(renderBudgets(dashboard));
+      stdout.write(renderBudgets(dashboard) + '\\r\\n');
       return;
     }
 
