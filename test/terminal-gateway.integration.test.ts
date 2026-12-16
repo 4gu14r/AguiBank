@@ -244,6 +244,7 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
     });
 
     let opensslOutput = '';
+    const clearScreen = `${ESC}[2J${ESC}[H`;
     opensslClient.stdout?.setEncoding('utf8');
     opensslClient.stderr?.setEncoding('utf8');
     opensslClient.stdout?.on('data', (chunk: string) => {
@@ -257,6 +258,10 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
       () => opensslOutput.includes('FINTERM | BASIC TLS MODE'),
       5_000,
       'OpenSSL basic-mode welcome prompt',
+    );    const bannerIndex = opensslOutput.indexOf('FINTERM | BASIC TLS MODE');
+    assert.ok(
+      opensslOutput.lastIndexOf(clearScreen, bannerIndex) >= 0,
+      'the OpenSSL terminal should be cleared when a session starts',
     );
 
     const email = `openssl-mode-${Date.now()}@example.test`;
@@ -266,7 +271,6 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
       10_000,
       'OpenSSL registration response',
     );
-    const clearScreen = `${ESC}[2J${ESC}[H`;
     const registrationIndex = opensslOutput.indexOf('Conta criada e conectado');
     assert.ok(
       opensslOutput.lastIndexOf(clearScreen, registrationIndex) >= 0,
