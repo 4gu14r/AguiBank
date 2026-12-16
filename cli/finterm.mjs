@@ -320,7 +320,7 @@ async function runInteractiveTui() {
       state.status = `Sincronizado as ${new Date().toLocaleTimeString('pt-BR')}`;
     } catch (err) {
       state.status = `Erro: ${err.message}`;
-      if (String(err.message).includes('401') || String(err.message).includes('Sessao')) {
+      if (String(err.message).includes('401') || String(err.message).normalize('NFKD').replace(/\\p{M}/gu, '').includes('Sessao')) {
         state.token = null;
       }
     }
