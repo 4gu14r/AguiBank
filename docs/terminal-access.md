@@ -1,175 +1,201 @@
-# FinTerm terminal modes
+# 🌐 Acesso remoto, Portwarp e TLS
 
-FinTerm exposes one TLS endpoint with two deliberately separate experiences.
-Both modes use the same authentication API and financial data store.
+Este guia explica como publicar o gateway TLS do FinTerm por um túnel TCP e como diagnosticar a conexão. Para aprender a operar o sistema, consulte o [Guia do Usuário](user-guide.md). Para instalar e desenvolver, consulte o [Guia de Desenvolvimento](development.md).
 
-- **Basic / dry mode:** connect with the OpenSSL `s_client` program, type a
-  command, and receive a clean text report. No Node client, TUI, JSON handshake,
-  or private preface is required.
-- **Interactive mode:** connect with the FinTerm terminal client to open the
-  full-screen TUI with live resizing and keyboard shortcuts.
+## 1. Visão rápida
 
-## Server requirements
+O gateway TLS do FinTerm escuta por padrão em **0.0.0.0:8443**. Os clientes OpenSSL e TUI conectam-se a essa porta através de um hostname e uma porta públicos.
 
-- Node.js 24.12 or newer and npm.
-- OpenSSL, used to generate the development TLS certificate and to connect in
-  basic mode.
-- Python 3.9 or newer, used for the interactive pseudo-terminal bridge.
-- A TCP tunnel or host forwarding the public TCP port to local port 8443.
+~~~text
+Cliente OpenSSL / Cliente TUI
+           │
+           │ TLS sobre TCP
+           ▼
+  Hostname:porta pública
+           │
+           ▼
+      Portwarp TCP
+           │
+           ▼
+  Codespace / servidor
+           │
+           ├── Gateway TLS: 0.0.0.0:8443
+           │
+           └── API: 127.0.0.1:3000
+~~~
 
-On Alpine Linux:
+O túnel deve encaminhar a porta pública para a porta local **8443**.
 
-```sh
-sudo apk add --no-cache nodejs npm openssl python3
-```
+**Não exponha a porta 3000.** Ela é a API interna usada pelo próprio gateway.
 
-On Debian or Ubuntu:
+## 2. Inicialize o servidor
 
-```sh
-sudo apt-get update
-sudo apt-get install -y nodejs npm openssl python3
-```
+No primeiro terminal do Codespaces ou do host remoto:
 
-## Start the server
-
-From the repository root:
-
-```sh
+~~~bash
+cd /workspaces/AguiBank
 npm install
 npm run tls:generate
 npm run dev
-```
+~~~
 
-The service starts the internal JSON API on `127.0.0.1:3000` and the public TLS
-gateway on `0.0.0.0:8443`. Configure the TCP tunnel to forward its public port
-to local port 8443. Do not expose API port 3000 directly to the internet.
+Se o certificado já foi gerado e continua válido para desenvolvimento, não é necessário gerá-lo novamente a cada início. Basta iniciar o servidor:
 
-## Basic / dry mode with OpenSSL
+~~~bash
+npm run dev
+~~~
 
-This is the intended command-line mode. Run OpenSSL directly; there is no
-FinTerm Node client wrapper:
+A saída deve indicar que o gateway TLS está ouvindo em **0.0.0.0:8443**. Mantenha esse terminal aberto.
 
-```sh
-openssl s_client -connect HOST:PUBLIC_PORT -servername HOST -quiet -crlf
-```
+## 3. Inicie o túnel Portwarp
 
-For production, use a trusted TLS certificate. The development certificate is self-signed; OpenSSL's default `s_client` mode does not enforce certificate verification unless verification options are requested.
+Abra um segundo terminal no mesmo Codespace.
 
-Once connected, the server displays a `finterm>` prompt. Type `help` to see
-the available commands. Each command is one line, and the server prints the
-result followed by another prompt.
+Liste os túneis configurados:
 
-### Commands
+~~~bash
+pwrp tunnels
+~~~
 
-```text
-register "Full Name" <email> <password>
-login <email> <password>
-logout
+Inicie o túnel configurado (o índice **1** é um exemplo; confirme a posição na listagem):
 
-dashboard
-accounts
-transactions [limit]
-budgets
+~~~bash
+pwrp connect 1 --detach
+~~~
 
-account add "Account Name" [TYPE] [INITIAL_BALANCE]
-account delete <id>
+Confirme que existe uma sessão:
 
-transaction add <DESPESA|RECEITA> <account_id> <category> "description" <amount> [YYYY-MM-DD]
-transaction delete <id>
+~~~bash
+pwrp ps --once
+~~~
 
-budget set <category> <limit>
+Se necessário, execute:
 
-help
-quit
-```
+~~~bash
+pwrp doctor
+~~~
 
-Examples:
+### Como interpretar o estado
 
-```text
-login joao@example.com MyPassword123!
-dashboard
-transactions 10
-account add "Conta Corrente" CORRENTE 500
-transaction add DESPESA 1 Alimentacao "Mercado da semana" 125.90
-budget set Alimentacao 800
-quit
-```
+- **enabled:** o túnel está habilitado na configuração.
+- **idle:** não há uma sessão ativa encaminhando conexões.
+- **sessão ativa:** o Portwarp está conectado e pode encaminhar tráfego para a porta local configurada.
 
-The password is transported inside the encrypted TLS connection, but a normal
-terminal may locally echo what you type. OpenSSL does not disable local input
-echo. In WSL or Git Bash, you can suppress it for the session and restore it
-automatically when OpenSSL exits:
+O fato de um túnel aparecer em **pwrp tunnels** não significa, por si só, que ele esteja conectado. Confirme sempre com **pwrp ps --once**.
 
-```sh
-saved_stty=$(stty -g)
-trap 'stty "$saved_stty"' EXIT INT TERM
-stty -echo
-openssl s_client -connect HOST:PUBLIC_PORT -servername HOST -quiet -crlf
-```
+## 4. Conecte pelo OpenSSL
 
-If terminal input echo gets stuck off, run `stty echo`. On PowerShell, local
-echo behaviour is controlled by the terminal and is not hidden by
-`openssl s_client`.
+No computador cliente, use o hostname e a porta pública apresentados pelo Portwarp:
 
-The login token lives only in memory for the current TLS connection. If you
-disconnect, reconnect, and log in again. The server never writes the password
-or token to its logs.
+~~~bash
+openssl s_client \
+  -connect HOST:PUBLIC_PORT \
+  -servername HOST \
+  -quiet -crlf
+~~~
 
-## Interactive mode
+O valor de **-servername** deve ser o hostname público. Não use **localhost** nessa opção quando estiver acessando pelo hostname do túnel.
 
-The interactive experience remains a separate FinTerm client. From PowerShell,
-Windows Terminal, WSL, or another interactive terminal:
+No PowerShell, por exemplo:
 
-```powershell
-node cli/connect.mjs HOST PUBLIC_PORT --insecure
-```
+~~~powershell
+$FinTermHost = "seu-host-publico"
+$FinTermPort = 13037
+openssl s_client -connect "$($FinTermHost):$FinTermPort" -servername $FinTermHost -quiet -crlf
+~~~
 
-Omit `--insecure` when the server certificate is trusted. The development
-certificate is self-signed, so `--insecure` is only for local testing.
+Quando o gateway aceitar a conexão, ele mostrará o banner **FINTERM | BASIC TLS MODE** e o prompt **finterm>**.
 
-The client sends its terminal dimensions immediately after TLS connects. The
-gateway uses that response to select the interactive PTY instead of the
-OpenSSL text shell.
+## 5. Conecte pela TUI no Windows
 
-### Interactive keyboard shortcuts
+O cliente interativo é um único arquivo. No Windows, basta ter Node.js **24.12.0 ou superior**; não é preciso clonar o projeto, instalar npm ou baixar as dependências.
 
-| Key | Action |
-|---|---|
-| Tab / Shift+Tab | Move between form fields |
-| Enter | Move to the next field; submit from the final field |
-| F1 | Financial overview |
-| F2 | Transactions |
-| F3 | New transaction |
-| F4 | Accounts |
-| F5 | Refresh data |
-| F6 | Toggle income / expense on the transaction form |
-| F7 | Budgets |
-| F8 | Toggle between account list and account form |
-| Delete | Delete the selected transaction or account |
-| F9 | Log out locally |
-| Esc / Ctrl+C | Close the terminal session |
+Baixe o cliente:
 
-In the Accounts tab, press F8 to focus the account list, use Up/Down to select
-an account, and press Delete to remove it. Press F8 again or Enter to return to
-the account form. The server prevents deleting the last remaining account.
+~~~powershell
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -OutFile "$env:TEMP\finterm-connect.mjs"
+~~~
 
-## TLS diagnostic
+Conecte ao hostname e à porta públicos:
 
-To check the TLS endpoint without entering the FinTerm command shell:
+~~~powershell
+$FinTermHost = "seu-host-publico"
+$FinTermPort = 13037
+node "$env:TEMP\finterm-connect.mjs" $FinTermHost $FinTermPort --insecure
+~~~
 
-```sh
-openssl s_client -connect HOST:PUBLIC_PORT -servername HOST
-```
+**--insecure** é somente para o certificado autoassinado de desenvolvimento. Em produção, use certificado confiável e retire essa opção.
 
-## Session and safety limits
+## 6. Certificado de desenvolvimento
 
-The gateway defaults to 10 concurrent connections, 20 new connections per IP
-per 10 minutes, and a 30-minute idle timeout. These limits can be changed with
-the variables in `.env.example`.
+O comando **npm run tls:generate** executa o script **scripts/generate-dev-cert.sh** e cria um certificado autoassinado de 30 dias para **localhost**.
 
-Each interactive connection gets an isolated pseudo-terminal and temporary
-home directory. The OpenSSL shell keeps its authentication token only in
-server-side memory for the lifetime of that TLS connection.
+É normal que o OpenSSL apresente uma mensagem semelhante a:
 
-The current JSON data store is a local file under `data/`. Keep that directory
-on persistent storage for a long-running deployment and back it up regularly.
+~~~text
+depth=0 CN=localhost
+verify error:num=18:self-signed certificate
+~~~
+
+Isso indica que o cliente não confia na autoridade que assinou o certificado (porque ele é autoassinado). A conexão TLS pode continuar, mas a identidade do servidor não está validada.
+
+O cliente TUI também valida certificados por padrão. A opção **--insecure** desativa essa validação para permitir testes com o certificado de desenvolvimento.
+
+### Configuração de produção
+
+Para produção, instale um certificado emitido por uma autoridade confiável, cujo SAN contenha o hostname público usado pelos clientes. Configure:
+
+- **TLS_CERT_PATH:** caminho do certificado/cadeia.
+- **TLS_KEY_PATH:** caminho da chave privada correspondente.
+
+Não compartilhe nem versione a chave privada. Conecte a TUI sem **--insecure** e use validação de hostname e cadeia no OpenSSL.
+
+Exemplo de conexão OpenSSL com validação:
+
+~~~bash
+openssl s_client \
+  -connect HOST:PUBLIC_PORT \
+  -servername HOST \
+  -CAfile /path/to/trusted-ca.pem \
+  -verify_hostname HOST \
+  -verify_return_error \
+  -quiet -crlf
+~~~
+
+## 7. Diagnóstico por sintoma
+
+### O OpenSSL informa que o endereço não foi encontrado
+
+Confirme se você substituiu **HOST** e **PORT** pelos valores reais do Portwarp. Esses nomes nos exemplos são marcadores, não endereços literais.
+
+### Aparece connect:errno ao acessar 127.0.0.1:8443 no Windows
+
+O endereço **127.0.0.1** sempre aponta para a própria máquina onde o comando é executado. Se o servidor está no Codespaces, um teste local executado no PowerShell do Windows não alcança automaticamente a porta do Codespace.
+
+Para testar o gateway dentro do Codespace, execute o OpenSSL no próprio Codespace. Para testar remotamente, use o hostname e a porta públicos do túnel.
+
+### Aparece unexpected eof while reading ou write:errno=10054
+
+O outro lado encerrou a conexão. Verifique nesta ordem:
+
+1. O processo **npm run dev** continua ativo?
+2. O gateway está ouvindo na porta local **8443**?
+3. O túnel TCP está mapeado para **8443**, não para a API 3000?
+4. A sessão do Portwarp está ativa?
+5. O hostname e a porta públicos correspondem ao túnel correto?
+
+### O Portwarp informa No background daemon — no running sessions
+
+O túnel está cadastrado, mas não há uma sessão de encaminhamento ativa. Execute **pwrp connect 1 --detach** no Codespace (ajuste o índice conforme a listagem) e confira novamente com **pwrp ps --once**.
+
+### O banner do FinTerm aparece
+
+Se você já vê **FINTERM | BASIC TLS MODE** e **finterm>**, o túnel, a conexão TLS e a seleção do modo básico já funcionaram. Digite **help** para conferir os comandos.
+
+## 8. Regras de exposição
+
+- Publique somente o gateway TLS na porta **8443**.
+- Mantenha a API na interface **127.0.0.1**, porta **3000**.
+- Use TLS com certificado confiável em produção.
+- Não use **--insecure** fora de ambientes controlados de desenvolvimento.
+- Mantenha persistentes e protegidos os dados em **data/** e a chave TLS.
