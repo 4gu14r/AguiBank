@@ -264,6 +264,7 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
     );
 
     const email = `openssl-mode-${Date.now()}@example.test`;
+    const registrationStart = opensslOutput.length;
     opensslClient.stdin?.write(`register "OpenSSL Mode Test" ${email} Password123!\r\n`);
     await waitUntil(
       () => opensslOutput.includes('Conta criada e conectado'),
@@ -271,11 +272,13 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
       'OpenSSL registration response',
     );
     const registrationIndex = opensslOutput.indexOf('Conta criada e conectado');
+    const registrationClearIndex = opensslOutput.indexOf(clearScreen, registrationStart);
     assert.ok(
-      opensslOutput.lastIndexOf(clearScreen, registrationIndex) >= 0,
-      'each OpenSSL command response should clear the terminal before showing its result',
+      registrationClearIndex >= registrationStart && registrationClearIndex < registrationIndex,
+      'OpenSSL should clear the screen immediately after command submission, before the result arrives',
     );
 
+    const dashboardStart = opensslOutput.length;
     opensslClient.stdin?.write('dashboard\r\n');
     await waitUntil(
       () => opensslOutput.includes('RESUMO FINANCEIRO') && opensslOutput.includes('Carteira Principal'),
@@ -283,9 +286,10 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
       'OpenSSL dashboard report',
     );
     const dashboardIndex = opensslOutput.indexOf('RESUMO FINANCEIRO');
+    const dashboardClearIndex = opensslOutput.indexOf(clearScreen, dashboardStart);
     assert.ok(
-      opensslOutput.lastIndexOf(clearScreen, dashboardIndex) >= 0,
-      'dashboard output should also start with a screen clear',
+      dashboardClearIndex >= dashboardStart && dashboardClearIndex < dashboardIndex,
+      'OpenSSL should clear the screen before returning the dashboard result',
     );
 
     opensslClient.stdin?.write('help\r\n');
