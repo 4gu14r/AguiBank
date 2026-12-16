@@ -72,6 +72,23 @@ No CMD, não use **Invoke-WebRequest**, **$env:TEMP** ou variáveis com **$**: e
 
 O CMD precisa estar aberto em um terminal interativo com suporte a entrada em modo raw e sequências ANSI/VT. O CMD dentro do **Windows Terminal** é a opção recomendada. Em versões antigas do Console Host ou em painéis de saída de IDE que não oferecem esses recursos, use o modo básico OpenSSL.
 
+### Linux, macOS e WSL
+
+Em um terminal compatível com ANSI/VT, baixe o mesmo cliente para uma pasta temporária:
+
+~~~bash
+curl -fsSL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -o /tmp/finterm-connect.mjs
+~~~
+
+Conecte usando o hostname público e a porta do túnel:
+
+~~~bash
+node /tmp/finterm-connect.mjs seu-host-publico 13037 --insecure
+~~~
+
+Também aqui não é necessário clonar o repositório ou instalar npm. O Node.js executa apenas o cliente remoto.
+
+
 
 ### Conecte ao servidor
 
