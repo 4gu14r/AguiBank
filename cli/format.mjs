@@ -50,7 +50,7 @@ export function renderPanel(title, lines, width = terminalWidth(), tone = 'cyan'
     const visible = terminalText(stripAnsi(line).replace(/\r$/, ''));
     const contentWidth = inner - 2;
     const renderedWidth = Math.min(visible.length, contentWidth);
-    const clipped = fit(visible, contentWidth);
+    const clipped = visible.length > contentWidth ? fit(visible, contentWidth) : visible;
     const style = line.match(/\x1b\[[0-9;]*m/)?.[0] || '';
     return `| ${style}${clipped}${style ? ANSI.reset : ''}${' '.repeat(Math.max(0, contentWidth - renderedWidth))} |`;
   });
