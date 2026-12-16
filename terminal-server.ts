@@ -28,8 +28,8 @@ const PYTHON_EXECUTABLE = process.env.PYTHON_EXECUTABLE || 'python3';
 const PTY_BRIDGE = path.join(PROJECT_ROOT, 'terminal', 'pty_bridge.py');
 const ESC = String.fromCharCode(27);
 const SIZE_QUERY = `${ESC}[18t`;
-const SIZE_RESPONSE = new RegExp(`${ESC}\\\\[8;(\\\\d{1,3});(\\\\d{1,3})t`, 'g');
-const SIZE_RESPONSE_COMPLETE = new RegExp(`${ESC}\\\\[8;\\\\d{1,3};\\\\d{1,3}t`);
+const SIZE_RESPONSE = new RegExp(`${ESC}\\[8;(\\d{1,3});(\\d{1,3})t`, 'g');
+const SIZE_RESPONSE_COMPLETE = new RegExp(`${ESC}\\[8;\\d{1,3};\\d{1,3}t`);
 
 function requiredFile(envName: string, defaultPath: string): Buffer {
   const filePath = path.resolve(PROJECT_ROOT, process.env[envName] || defaultPath);
