@@ -160,11 +160,13 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
       throw new Error(`${String(error)}\\nGateway logs:\\n${gatewayLogs.slice(-1500)}\\nTerminal output:\\n${printableOutput}`, { cause: error });
     }
 
-    assert.match(terminalOutput, /FINTERM/);
-    assert.match(terminalOutput, /1\) Login/);
-    assert.match(terminalOutput, /2\) Registrar/);
-    assert.match(terminalOutput, /0\) Sair/);
-    assert.ok(terminalOutput.includes('\u001b[?1049h'), 'alternate screen should be enabled');
+    assert.match(terminalOutput, /FinTerm - Access TLS/);
+    assert.match(terminalOutput, /Entrar na Sua Conta/);
+    assert.match(terminalOutput, /E-mail:/);
+    assert.match(terminalOutput, /Senha:/);
+    assert.doesNotMatch(terminalOutput, /Escolha uma opcao/);
+    assert.doesNotMatch(terminalOutput, /1\\) Login/);
+    assert.ok(terminalOutput.includes('\\u001b[?1049h'), 'alternate screen should be enabled');
     assert.equal(Buffer.from(terminalOutput, 'utf8').some((byte) => byte > 0x7f), false, 'TUI output should be ASCII-safe');
 
     requestedRows = 45;
