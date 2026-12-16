@@ -274,8 +274,8 @@ async function runInteractiveTui() {
         '',
         `${ANSI.dim}[Digite 1, 2 ou 0 e pressione Enter]${ANSI.reset}`,
       ];
-      out.push(menu.join('\\n'));
-      process.stdout.write(out.join('\\n') + '\\n');
+      out.push(menu.join('\n'));
+      process.stdout.write(out.join('\n') + '\n');
       return;
     }
 
