@@ -177,7 +177,7 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
     );
     client.write('\\u001bOQ');
     await waitUntil(
-      () => terminalOutput.split('Entrar na Sua Conta').length > 1,
+      () => terminalOutput.split('Entrar na Sua Conta').length > 2,
       3_000,
       'F2 to switch back to login',
     );
