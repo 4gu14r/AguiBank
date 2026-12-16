@@ -52,6 +52,27 @@ Invoke-WebRequest -Uri "https://raw.githubusercontent.com/4gu14r/AguiBank/main/c
 
 Esse comando baixa apenas o arquivo responsável por desenhar a interface e encaminhar suas teclas ao servidor remoto.
 
+### Também funciona no CMD (Prompt de Comando)
+
+O CMD usa comandos diferentes do PowerShell. Abra o **Prompt de Comando** e baixe o mesmo cliente com o curl do Windows:
+
+~~~cmd
+curl.exe -fL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -o "%TEMP%\finterm-connect.mjs"
+~~~
+
+Depois conecte (troque o endereço pelo hostname real do seu túnel):
+
+~~~cmd
+set "FINTERM_HOST=seu-host-publico"
+set "FINTERM_PORT=13037"
+node "%TEMP%\finterm-connect.mjs" %FINTERM_HOST% %FINTERM_PORT% --insecure
+~~~
+
+No CMD, não use **Invoke-WebRequest**, **$env:TEMP** ou variáveis com **$**: esses exemplos pertencem ao PowerShell. O cliente TUI é o mesmo nos dois shells.
+
+O CMD precisa estar aberto em um terminal interativo com suporte a entrada em modo raw e sequências ANSI/VT. O CMD dentro do **Windows Terminal** é a opção recomendada. Em versões antigas do Console Host ou em painéis de saída de IDE que não oferecem esses recursos, use o modo básico OpenSSL.
+
+
 ### Conecte ao servidor
 
 Informe o hostname e a porta pública fornecidos pelo administrador:
@@ -85,6 +106,8 @@ Ao conectar, você verá a tela de acesso:
 - A senha aparece mascarada na tela.
 
 A senha deve ter pelo menos **8 bytes** e no máximo **72 bytes**. O e-mail precisa ser válido.
+
+A TUI foi otimizada para atualizar apenas as linhas que mudaram, em vez de redesenhar a tela inteira a cada tecla. Em conexões remotas com latência, isso reduz o volume de dados enviado. Ainda existe um pequeno tempo de rede porque o processamento da interface acontece no servidor.
 
 Após o login, o FinTerm pode salvar um token de sessão no perfil local do usuário, no arquivo **.finterm-session.json**. Esse token tem validade de até **72 horas**. Não compartilhe esse arquivo nem copie seu conteúdo para outras pessoas. Use **F9** para encerrar a sessão e remover o token salvo naquele computador.
 
@@ -253,6 +276,8 @@ quit
 
 O token de autenticação desse modo existe apenas na memória da conexão atual. Ao desconectar e conectar novamente, será necessário fazer login outra vez.
 
+A tela é limpa antes de cada resposta de comando, para que o resultado atual fique em destaque.
+
 ---
 
 ## 6. Entenda o aviso do certificado
@@ -285,6 +310,7 @@ Não use a configuração de desenvolvimento como padrão para proteger dados fi
 | **No background daemon / no running sessions** | O túnel está configurado, mas não há sessão ativa. Inicie a conexão do Portwarp. |
 | **self-signed certificate** | O servidor está usando um certificado de desenvolvimento. Confira a seção sobre TLS. |
 | **FinTerm requires an interactive terminal (TTY)** | Execute a TUI diretamente em um terminal interativo, não por entrada/saída redirecionada. |
+| **A TUI não abre no CMD** | Use os comandos específicos do CMD acima e execute-o em um terminal com suporte a ANSI/VT, preferencialmente o Windows Terminal. |
 
 ### Antes de pedir ajuda, confirme
 
