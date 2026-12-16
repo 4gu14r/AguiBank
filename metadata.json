@@ -1,0 +1,5 @@
+{
+  "name": "AguiBank",
+  "description": "Sistema bancário AguiBank migrado de Java Spring Boot CLI para Node.js Express e EJS",
+  "requestFramePermissions": []
+}

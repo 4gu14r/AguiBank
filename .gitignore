@@ -1,5 +1,8 @@
 
 .env
+data/
+certs/
+node_modules/
 target/
 !.mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/

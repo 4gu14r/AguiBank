@@ -1,0 +1,1392 @@
+
+SSH não! A ideia é fazer uma aplicação/serviço onde vao poder acessar via terminal em qualquer estação entendeu. ssh não tem com! sobre as outras coisa faz do jeito que achar melhor.
+1:25 PM
+Perfeito! Se SSH está fora de cogitação e a ideia é que qualquer estação (Windows, macOS ou Linux) acesse um serviço central na internet via terminal usando OpenSSL/TLS, a arquitetura ideal e 100% compatível com o framework Spring é:
+fin-server (Spring Boot 4.1.3 + Java 21 + PostgreSQL/H2):
+Serviço exposto pela internet na porta 443 (HTTPS / TLS via OpenSSL).
+Usa Spring Security (JWT), Spring Data JPA, Flyway e Spring SSL Bundles (aceita certificados PEM/PKCS12 gerados pelo OpenSSL ou Let's Encrypt).
+fin-cli (Spring Boot CLI + RestClient + TamboUI 0.7.0):
+Roda como cliente leve na estação do usuário (Windows Terminal, macOS Terminal/iTerm2 ou Linux), 100% Spring (web-application-type=none), comunicando-se com o servidor via HTTPS/TLS (OpenSSL) — passa por qualquer firewall corporativo sem precisar de SSH.
+Renderiza a interface com TamboUI (layout baseado em constraints estilo Flexbox/Grid), garantindo UI limpa, zero poluição visual e redimensionamento automático em tempo real conforme o tamanho da janela do terminal.
+Pode ser distribuído como .jar único ou binário nativo GraalVM (finterm.exe / finterm) via GitHub Actions, sem exigir Java instalado na estação final.
+fin-common: Contratos compartilhados (records Java 21) entre servidor e terminal.
+Nota sobre o Git: Como não tenho acesso direto ao seu computador nem à sua conta GitHub/GitLab para dar git push, já deixei abaixo os scripts init-gitflow.sh e init-gitflow.ps1 + .github/workflows/ci-cd.yml para você criar o repositório em 1 comando já estruturado no Git Flow (main, develop, feature/*, release/*, hotfix/*). Nas próximas interações, basta colar ou pedir as novas features que eu te entrego os commits prontos por branch.
+Preview Visual da Interface (100% Responsiva)
+Text
+╭─ FinTerm ── Gerenciador Financeiro CLI ───────────────────── [● TLS/OpenSSL] ─╮
+│ [F1] Visão Geral   [F2] Lançamentos   [F3] + Novo   [F4] Contas               │
+╰───────────────────────────────────────────────────────────────────────────────╯
+╭─ Saldo Total ───────────╮╭─ Entradas (Mês) ────────╮╭─ Saídas (Mês) ─────────╮
+│ R$ 8.450,00             ││ + R$ 11.200,00          ││ - R$ 2.750,00          │
+╰─────────────────────────╯╰─────────────────────────╯╰────────────────────────╯
+╭─ Saúde do Orçamento ──────────────────────────────────────────────────────────╮
+│ Gastos / Entradas (24,5%) [███████░░░░░░░░░░░░░░░░░░░░░]                     │
+╰───────────────────────────────────────────────────────────────────────────────╯
+╭─ Últimos Lançamentos ─────────────────────────────────────────────────────────╮
+│ Data       │ Tipo    │ Categoria   │ Descrição               │ Valor          │
+│ 2026-12-15 │ DESPESA │ Moradia     │ Aluguel Dezembro        │ - R$ 1.800,00  │
+│ 2026-12-10 │ RECEITA │ Salário     │ Pagamento Mensal        │ + R$ 9.500,00  │
+╰───────────────────────────────────────────────────────────────────────────────╯
+ [Tab] Navegar  [F1-F4] Abas  [F5] Atualizar  [Esc] Sair
+Estrutura do Projeto
+Text
+finterm/
+├── .github/workflows/ci-cd.yml
+├── .gitignore
+├── CONTRIBUTING.md
+├── docker-compose.yml
+├── pom.xml
+├── scripts/
+│   ├── gen-tls-certs.sh         # Gera CA e certificado TLS via OpenSSL
+│   ├── init-gitflow.sh          # Setup Git Flow (Linux/macOS)
+│   └── init-gitflow.ps1         # Setup Git Flow (Windows PowerShell)
+├── fin-common/
+│   ├── pom.xml
+│   └── src/main/java/dev/finterm/common/ApiModels.java
+├── fin-server/
+│   ├── pom.xml
+│   └── src/main/
+│       ├── resources/
+│       │   ├── application.yml
+│       │   └── db/migration/V1__init.sql
+│       └── java/dev/finterm/server/
+│           ├── FinServerApplication.java
+│           ├── domain/{User,Account,Transaction}.java
+│           ├── repo/{UserRepository,AccountRepository,TransactionRepository}.java
+│           ├── security/{JwtService,SecurityConfig}.java
+│           └── web/{AuthController,FinanceController}.java
+└── fin-cli/
+    ├── pom.xml
+    └── src/main/
+        ├── resources/application.yml
+        └── java/dev/finterm/cli/
+            ├── FinCliApplication.java
+            ├── client/FinApiClient.java
+            └── tui/FinTermApp.java
+1. Arquivos Raiz, OpenSSL, Docker e Git Flow
+.gitignore
+Gitignore
+target/
+data/
+certs/
+*.p12
+*.pem
+*.key
+*.crt
+*.jar
+.idea/
+.vscode/
+*.iml
+.DS_Store
+CONTRIBUTING.md
+Markdown
+# Padrão Git Flow - FinTerm
+
+- `main`: código estável em produção (tags `vX.Y.Z`).
+- `develop`: integração contínua das próximas entregas.
+- `feature/<nome>`: novas funcionalidades (ramificadas de `develop`, merge para `develop`).
+- `release/<versao>`: preparação e estabilização de versão (de `develop` para `main` e `develop`).
+- `hotfix/<nome>`: correções urgentes em produção (de `main` para `main` e `develop`).
+
+## Padrão de Commits (Conventional Commits)
+- `feat: ...`, `fix: ...`, `chore: ...`, `docs: ...`, `refactor: ...`, `test: ...`
+scripts/gen-tls-certs.sh (usa OpenSSL para gerar CA + certificado TLS do servidor + .p12)
+Bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+mkdir -p certs
+openssl genrsa -out certs/ca.key 4096
+openssl req -x509 -new -nodes -key certs/ca.key -sha256 -days 3650 \
+  -subj "/CN=FinTerm Local CA" -out certs/ca.crt
+
+cat > certs/server.ext << 'EOF'
+authorityKeyIdentifier=keyid,issuer
+basicConstraints=CA:FALSE
+keyUsage = digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = @alt_names
+[alt_names]
+DNS.1 = localhost
+IP.1 = 127.0.0.1
+EOF
+
+openssl genrsa -out certs/server.key 2048
+openssl req -new -key certs/server.key -subj "/CN=localhost" -out certs/server.csr
+openssl x509 -req -in certs/server.csr -CA certs/ca.crt -CAkey certs/ca.key \
+  -CAcreateserial -out certs/server.crt -days 825 -sha256 -extfile certs/server.ext
+
+openssl pkcs12 -export -in certs/server.crt -inkey certs/server.key \
+  -out certs/server.p12 -name finterm -passout pass:changeit
+
+echo "Certificados OpenSSL gerados em ./certs/"
+scripts/init-gitflow.sh (Linux/macOS)
+Bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+git init -b main
+git add .
+git commit -m "chore: initial project structure with Spring Boot 4 and TamboUI"
+git checkout -b develop
+git checkout -b feature/mvp-core
+echo "Git Flow configurado! Branch atual: feature/mvp-core (base: develop)"
+echo "Para publicar: git remote add origin <URL_DO_SEU_REPO> && git push -u origin main develop"
+scripts/init-gitflow.ps1 (Windows PowerShell)
+Powershell
+git init -b main
+git add .
+git commit -m "chore: initial project structure with Spring Boot 4 and TamboUI"
+git checkout -b develop
+git checkout -b feature/mvp-core
+Write-Host "Git Flow configurado! Branch atual: feature/mvp-core (base: develop)"
+Write-Host "Para publicar: git remote add origin <URL_DO_SEU_REPO>; git push -u origin main develop"
+docker-compose.yml
+Yaml
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: finterm
+      POSTGRES_USER: finterm
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-finterm_secret}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U finterm"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  fin-server:
+    build:
+      context: .
+      dockerfile: fin-server/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "443:8443"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:postgresql://postgres:5432/finterm
+      DB_USER: finterm
+      DB_PASSWORD: ${DB_PASSWORD:-finterm_secret}
+      JWT_SECRET: ${JWT_SECRET:-troque-esta-chave-secreta-com-pelo-menos-32-caracteres}
+    volumes:
+      - ./certs:/app/certs:ro
+
+volumes:
+  pg_data:
+.github/workflows/ci-cd.yml
+Yaml
+name: FinTerm CI/CD (Git Flow)
+
+on:
+  push:
+    branches: [ main, develop, 'feature/**', 'release/**', 'hotfix/**' ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, macos-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build & Test Multiplatform
+        run: mvn -B verify
+
+  release-artifacts:
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Package Server & CLI Fat JARs
+        run: mvn -B package -DskipTests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finterm-release
+          path: |
+            fin-server/target/*.jar
+            fin-cli/target/*.jar
+2. POM Raiz & Módulo fin-common
+pom.xml (raiz — Spring Boot 4.1.3 + Java 21)[1]
+Xml
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.3</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>dev.finterm</groupId>
+    <artifactId>finterm-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+
+    <modules>
+        <module>fin-common</module>
+        <module>fin-server</module>
+        <module>fin-cli</module>
+    </modules>
+
+    <properties>
+        <java.version>21</java.version>
+        <tamboui.version>0.7.0</tamboui.version>
+        <jjwt.version>0.12.6</jjwt.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>dev.tamboui</groupId>
+                <artifactId>tamboui-bom</artifactId>
+                <version>${tamboui.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+</project>
+fin-common/pom.xml
+Xml
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>dev.finterm</groupId>
+        <artifactId>finterm-parent</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+    <artifactId>fin-common</artifactId>
+</project>
+fin-common/src/main/java/dev/finterm/common/ApiModels.java
+Java
+package dev.finterm.common;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+
+public final class ApiModels {
+    private ApiModels() {}
+
+    public record AuthRequest(String name, String email, String password) {}
+    public record AuthResponse(String token, String name, String email) {}
+
+    public record AccountDto(Long id, String name, String type, BigDecimal balance) {}
+    public record CreateAccountRequest(String name, String type, BigDecimal initialBalance) {}
+
+    public record TransactionDto(
+            Long id,
+            Long accountId,
+            String accountName,
+            String type,
+            String category,
+            String description,
+            BigDecimal amount,
+            LocalDate date
+    ) {}
+
+    public record CreateTransactionRequest(
+            Long accountId,
+            String type,
+            String category,
+            String description,
+            BigDecimal amount,
+            LocalDate date
+    ) {}
+
+    public record CategorySummary(String category, BigDecimal total) {}
+
+    public record DashboardDto(
+            BigDecimal totalBalance,
+            BigDecimal monthIncome,
+            BigDecimal monthExpense,
+            List<AccountDto> accounts,
+            List<CategorySummary> expensesByCategory,
+            List<TransactionDto> recentTransactions
+    ) {}
+}
+3. Módulo fin-server (API HTTPS/TLS + Spring Security + JPA)
+fin-server/pom.xml
+Xml
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>dev.finterm</groupId>
+        <artifactId>finterm-parent</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+    <artifactId>fin-server</artifactId>
+
+    <dependencies>
+        <dependency>
+            <groupId>dev.finterm</groupId>
+            <artifactId>fin-common</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-api</artifactId>
+            <version>${jjwt.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-impl</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-jackson</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+fin-server/src/main/resources/application.yml
+Yaml
+server:
+  port: 8443
+  ssl:
+    enabled: true
+    bundle: finterm-tls
+
+spring:
+  application:
+    name: fin-server
+  ssl:
+    bundle:
+      pem:
+        finterm-tls:
+          keystore:
+            certificate: file:./certs/server.crt
+            private-key: file:./certs/server.key
+  datasource:
+    url: ${DB_URL:jdbc:h2:file:./data/finterm;MODE=PostgreSQL;AUTO_SERVER=TRUE}
+    username: ${DB_USER:sa}
+    password: ${DB_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+
+finterm:
+  jwt:
+    secret: ${JWT_SECRET:dev-finterm-secret-key-at-least-32-bytes-long}
+    expiration-hours: 72
+fin-server/src/main/resources/db/migration/V1__init.sql
+SQL
+CREATE TABLE users (
+    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    name VARCHAR(120) NOT NULL,
+    email VARCHAR(160) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE accounts (
+    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name VARCHAR(100) NOT NULL,
+    type VARCHAR(30) NOT NULL,
+    balance NUMERIC(15, 2) NOT NULL DEFAULT 0.00
+);
+
+CREATE TABLE transactions (
+    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id BIGINT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    type VARCHAR(20) NOT NULL,
+    category VARCHAR(60) NOT NULL,
+    description VARCHAR(200) NOT NULL,
+    amount NUMERIC(15, 2) NOT NULL,
+    tx_date DATE NOT NULL
+);
+
+CREATE INDEX idx_tx_user_date ON transactions(user_id, tx_date DESC);
+fin-server/src/main/java/dev/finterm/server/FinServerApplication.java
+Java
+package dev.finterm.server;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class FinServerApplication {
+    public static void main(String[] args) {
+        SpringApplication.run(FinServerApplication.class, args);
+    }
+}
+fin-server/src/main/java/dev/finterm/server/domain/User.java
+Java
+package dev.finterm.server.domain;
+
+import jakarta.persistence.*;
+import java.time.Instant;
+
+@Entity
+@Table(name = "users")
+public class User {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false) private String name;
+    @Column(nullable = false, unique = true) private String email;
+    @Column(name = "password_hash", nullable = false) private String passwordHash;
+    @Column(name = "created_at", nullable = false) private Instant createdAt = Instant.now();
+
+    public Long getId() { return id; }
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+    public String getPasswordHash() { return passwordHash; }
+    public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
+}
+fin-server/src/main/java/dev/finterm/server/domain/Account.java
+Java
+package dev.finterm.server.domain;
+
+import jakarta.persistence.*;
+import java.math.BigDecimal;
+
+@Entity
+@Table(name = "accounts")
+public class Account {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "user_id", nullable = false)
+    private User user;
+
+    @Column(nullable = false) private String name;
+    @Column(nullable = false) private String type;
+    @Column(nullable = false, precision = 15, scale = 2) private BigDecimal balance = BigDecimal.ZERO;
+
+    public Long getId() { return id; }
+    public User getUser() { return user; }
+    public void setUser(User user) { this.user = user; }
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
+    public String getType() { return type; }
+    public void setType(String type) { this.type = type; }
+    public BigDecimal getBalance() { return balance; }
+    public void setBalance(BigDecimal balance) { this.balance = balance; }
+}
+fin-server/src/main/java/dev/finterm/server/domain/Transaction.java
+Java
+package dev.finterm.server.domain;
+
+import jakarta.persistence.*;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+
+@Entity
+@Table(name = "transactions")
+public class Transaction {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "user_id", nullable = false)
+    private User user;
+
+    @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "account_id", nullable = false)
+    private Account account;
+
+    @Column(nullable = false) private String type;
+    @Column(nullable = false) private String category;
+    @Column(nullable = false) private String description;
+    @Column(nullable = false, precision = 15, scale = 2) private BigDecimal amount;
+    @Column(name = "tx_date", nullable = false) private LocalDate txDate;
+
+    public Long getId() { return id; }
+    public User getUser() { return user; }
+    public void setUser(User user) { this.user = user; }
+    public Account getAccount() { return account; }
+    public void setAccount(Account account) { this.account = account; }
+    public String getType() { return type; }
+    public void setType(String type) { this.type = type; }
+    public String getCategory() { return category; }
+    public void setCategory(String category) { this.category = category; }
+    public String getDescription() { return description; }
+    public void setDescription(String description) { this.description = description; }
+    public BigDecimal getAmount() { return amount; }
+    public void setAmount(BigDecimal amount) { this.amount = amount; }
+    public LocalDate getTxDate() { return txDate; }
+    public void setTxDate(LocalDate txDate) { this.txDate = txDate; }
+}
+fin-server/src/main/java/dev/finterm/server/repo/UserRepository.java
+Java
+package dev.finterm.server.repo;
+
+import dev.finterm.server.domain.User;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.Optional;
+
+public interface UserRepository extends JpaRepository<User, Long> {
+    Optional<User> findByEmailIgnoreCase(String email);
+}
+fin-server/src/main/java/dev/finterm/server/repo/AccountRepository.java
+Java
+package dev.finterm.server.repo;
+
+import dev.finterm.server.domain.Account;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.List;
+import java.util.Optional;
+
+public interface AccountRepository extends JpaRepository<Account, Long> {
+    List<Account> findByUserIdOrderByIdAsc(Long userId);
+    Optional<Account> findByIdAndUserId(Long id, Long userId);
+}
+fin-server/src/main/java/dev/finterm/server/repo/TransactionRepository.java
+Java
+package dev.finterm.server.repo;
+
+import dev.finterm.server.domain.Transaction;
+import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.List;
+import java.util.Optional;
+
+public interface TransactionRepository extends JpaRepository<Transaction, Long> {
+    @EntityGraph(attributePaths = "account")
+    List<Transaction> findByUserIdOrderByTxDateDescIdDesc(Long userId);
+    Optional<Transaction> findByIdAndUserId(Long id, Long userId);
+}
+fin-server/src/main/java/dev/finterm/server/security/JwtService.java
+Java
+package dev.finterm.server.security;
+
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Date;
+
+@Service
+public class JwtService {
+    private final SecretKey key;
+    private final long expirationHours;
+
+    public JwtService(
+            @Value("${finterm.jwt.secret}") String secret,
+            @Value("${finterm.jwt.expiration-hours:72}") long expirationHours) {
+        this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+        this.expirationHours = expirationHours;
+    }
+
+    public String generateToken(Long userId, String email) {
+        Instant now = Instant.now();
+        return Jwts.builder()
+                .subject(String.valueOf(userId))
+                .claim("email", email)
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plus(expirationHours, ChronoUnit.HOURS)))
+                .signWith(key)
+                .compact();
+    }
+
+    public Long parseUserId(String token) {
+        String sub = Jwts.parser().verifyWith(key).build()
+                .parseSignedClaims(token).getPayload().getSubject();
+        return Long.valueOf(sub);
+    }
+}
+fin-server/src/main/java/dev/finterm/server/security/SecurityConfig.java
+Java
+package dev.finterm.server.security;
+
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
+import java.util.List;
+
+@Configuration
+public class SecurityConfig {
+
+    @Bean
+    PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    @Bean
+    SecurityFilterChain filterChain(HttpSecurity http, JwtService jwtService) throws Exception {
+        var jwtFilter = new OncePerRequestFilter() {
+            @Override
+            protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
+                    throws ServletException, IOException {
+                String header = req.getHeader("Authorization");
+                if (header != null && header.startsWith("Bearer ")) {
+                    try {
+                        Long userId = jwtService.parseUserId(header.substring(7));
+                        var auth = new UsernamePasswordAuthenticationToken(userId, null, List.of());
+                        SecurityContextHolder.getContext().setAuthentication(auth);
+                    } catch (Exception ignored) {
+                        SecurityContextHolder.clearContext();
+                    }
+                }
+                chain.doFilter(req, res);
+            }
+        };
+
+        return http
+                .csrf(AbstractHttpConfigurer::disable)
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers("/api/v1/auth/**").permitAll()
+                        .anyRequest().authenticated())
+                .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
+                .build();
+    }
+}
+fin-server/src/main/java/dev/finterm/server/web/AuthController.java
+Java
+package dev.finterm.server.web;
+
+import dev.finterm.common.ApiModels.AuthRequest;
+import dev.finterm.common.ApiModels.AuthResponse;
+import dev.finterm.server.domain.Account;
+import dev.finterm.server.domain.User;
+import dev.finterm.server.repo.AccountRepository;
+import dev.finterm.server.repo.UserRepository;
+import dev.finterm.server.security.JwtService;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+
+@RestController
+@RequestMapping("/api/v1/auth")
+public class AuthController {
+    private final UserRepository users;
+    private final AccountRepository accounts;
+    private final PasswordEncoder encoder;
+    private final JwtService jwt;
+
+    public AuthController(UserRepository users, AccountRepository accounts, PasswordEncoder encoder, JwtService jwt) {
+        this.users = users;
+        this.accounts = accounts;
+        this.encoder = encoder;
+        this.jwt = jwt;
+    }
+
+    @PostMapping("/register")
+    @Transactional
+    public AuthResponse register(@RequestBody AuthRequest req) {
+        if (users.findByEmailIgnoreCase(req.email()).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "E-mail já cadastrado");
+        }
+        var user = new User();
+        user.setName(req.name() == null || req.name().isBlank() ? "Usuário" : req.name().trim());
+        user.setEmail(req.email().trim().toLowerCase());
+        user.setPasswordHash(encoder.encode(req.password()));
+        user = users.save(user);
+
+        var defaultAccount = new Account();
+        defaultAccount.setUser(user);
+        defaultAccount.setName("Carteira Principal");
+        defaultAccount.setType("CORRENTE");
+        defaultAccount.setBalance(BigDecimal.ZERO);
+        accounts.save(defaultAccount);
+
+        return new AuthResponse(jwt.generateToken(user.getId(), user.getEmail()), user.getName(), user.getEmail());
+    }
+
+    @PostMapping("/login")
+    public AuthResponse login(@RequestBody AuthRequest req) {
+        var user = users.findByEmailIgnoreCase(req.email().trim())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Credenciais inválidas"));
+        if (!encoder.matches(req.password(), user.getPasswordHash())) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Credenciais inválidas");
+        }
+        return new AuthResponse(jwt.generateToken(user.getId(), user.getEmail()), user.getName(), user.getEmail());
+    }
+}
+fin-server/src/main/java/dev/finterm/server/web/FinanceController.java
+Java
+package dev.finterm.server.web;
+
+import dev.finterm.common.ApiModels.*;
+import dev.finterm.server.domain.Account;
+import dev.finterm.server.domain.Transaction;
+import dev.finterm.server.repo.AccountRepository;
+import dev.finterm.server.repo.TransactionRepository;
+import dev.finterm.server.repo.UserRepository;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.Comparator;
+import java.util.List;
+import java.util.stream.Collectors;
+
+@RestController
+@RequestMapping("/api/v1")
+public class FinanceController {
+    private final UserRepository users;
+    private final AccountRepository accounts;
+    private final TransactionRepository transactions;
+
+    public FinanceController(UserRepository users, AccountRepository accounts, TransactionRepository transactions) {
+        this.users = users;
+        this.accounts = accounts;
+        this.transactions = transactions;
+    }
+
+    @GetMapping("/dashboard")
+    public DashboardDto dashboard(@AuthenticationPrincipal Long userId) {
+        var accList = accounts.findByUserIdOrderByIdAsc(userId);
+        var txList = transactions.findByUserIdOrderByTxDateDescIdDesc(userId);
+        var currentMonth = YearMonth.now();
+
+        BigDecimal totalBalance = accList.stream()
+                .map(Account::getBalance).reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal monthIncome = txList.stream()
+                .filter(t -> YearMonth.from(t.getTxDate()).equals(currentMonth) && "RECEITA".equals(t.getType()))
+                .map(Transaction::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal monthExpense = txList.stream()
+                .filter(t -> YearMonth.from(t.getTxDate()).equals(currentMonth) && "DESPESA".equals(t.getType()))
+                .map(Transaction::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        List<CategorySummary> byCat = txList.stream()
+                .filter(t -> YearMonth.from(t.getTxDate()).equals(currentMonth) && "DESPESA".equals(t.getType()))
+                .collect(Collectors.groupingBy(Transaction::getCategory,
+                        Collectors.reducing(BigDecimal.ZERO, Transaction::getAmount, BigDecimal::add)))
+                .entrySet().stream()
+                .map(e -> new CategorySummary(e.getKey(), e.getValue()))
+                .sorted(Comparator.comparing(CategorySummary::total).reversed())
+                .toList();
+
+        return new DashboardDto(
+                totalBalance,
+                monthIncome,
+                monthExpense,
+                accList.stream().map(a -> new AccountDto(a.getId(), a.getName(), a.getType(), a.getBalance())).toList(),
+                byCat,
+                txList.stream().limit(25).map(this::toDto).toList()
+        );
+    }
+
+    @PostMapping("/accounts")
+    @Transactional
+    public AccountDto createAccount(@AuthenticationPrincipal Long userId, @RequestBody CreateAccountRequest req) {
+        var user = users.getReferenceById(userId);
+        var acc = new Account();
+        acc.setUser(user);
+        acc.setName(req.name().trim());
+        acc.setType(req.type() == null || req.type().isBlank() ? "CORRENTE" : req.type().toUpperCase());
+        acc.setBalance(req.initialBalance() == null ? BigDecimal.ZERO : req.initialBalance());
+        acc = accounts.save(acc);
+        return new AccountDto(acc.getId(), acc.getName(), acc.getType(), acc.getBalance());
+    }
+
+    @PostMapping("/transactions")
+    @Transactional
+    public TransactionDto createTransaction(@AuthenticationPrincipal Long userId, @RequestBody CreateTransactionRequest req) {
+        var acc = accounts.findByIdAndUserId(req.accountId(), userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Conta não encontrada"));
+
+        String type = "RECEITA".equalsIgnoreCase(req.type()) ? "RECEITA" : "DESPESA";
+        BigDecimal amount = req.amount().abs();
+
+        acc.setBalance("RECEITA".equals(type) ? acc.getBalance().add(amount) : acc.getBalance().subtract(amount));
+        accounts.save(acc);
+
+        var tx = new Transaction();
+        tx.setUser(users.getReferenceById(userId));
+        tx.setAccount(acc);
+        tx.setType(type);
+        tx.setCategory(req.category() == null || req.category().isBlank() ? "Geral" : req.category().trim());
+        tx.setDescription(req.description() == null || req.description().isBlank() ? "-" : req.description().trim());
+        tx.setAmount(amount);
+        tx.setTxDate(req.date() == null ? LocalDate.now() : req.date());
+        return toDto(transactions.save(tx));
+    }
+
+    @DeleteMapping("/transactions/{id}")
+    @Transactional
+    public void deleteTransaction(@AuthenticationPrincipal Long userId, @PathVariable Long id) {
+        var tx = transactions.findByIdAndUserId(id, userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Lançamento não encontrado"));
+        var acc = tx.getAccount();
+        acc.setBalance("RECEITA".equals(tx.getType())
+                ? acc.getBalance().subtract(tx.getAmount())
+                : acc.getBalance().add(tx.getAmount()));
+        transactions.delete(tx);
+    }
+
+    private TransactionDto toDto(Transaction t) {
+        return new TransactionDto(t.getId(), t.getAccount().getId(), t.getAccount().getName(),
+                t.getType(), t.getCategory(), t.getDescription(), t.getAmount(), t.getTxDate());
+    }
+}
+4. Módulo fin-cli (Cliente Terminal 100% Spring + TamboUI + HTTPS/OpenSSL)
+fin-cli/pom.xml
+Xml
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>dev.finterm</groupId>
+        <artifactId>finterm-parent</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+    <artifactId>fin-cli</artifactId>
+
+    <dependencies>
+        <dependency>
+            <groupId>dev.finterm</groupId>
+            <artifactId>fin-common</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>dev.tamboui</groupId>
+            <artifactId>tamboui-toolkit</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>dev.tamboui</groupId>
+            <artifactId>tamboui-jline3-backend</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+fin-cli/src/main/resources/application.yml
+Yaml
+spring:
+  main:
+    web-application-type: none
+    banner-mode: off
+  ssl:
+    bundle:
+      pem:
+        finterm-client:
+          truststore:
+            certificate: file:./certs/ca.crt
+
+logging:
+  level:
+    root: OFF
+
+finterm:
+  server-url: ${FINTERM_URL:https://localhost:8443}
+fin-cli/src/main/java/dev/finterm/cli/FinCliApplication.java
+Java
+package dev.finterm.cli;
+
+import dev.finterm.cli.tui.FinTermApp;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class FinCliApplication implements CommandLineRunner {
+    private final FinTermApp app;
+
+    public FinCliApplication(FinTermApp app) {
+        this.app = app;
+    }
+
+    public static void main(String[] args) {
+        SpringApplication.run(FinCliApplication.class, args);
+    }
+
+    @Override
+    public void run(String... args) throws Exception {
+        app.run();
+    }
+}
+fin-cli/src/main/java/dev/finterm/cli/client/FinApiClient.java
+Java
+package dev.finterm.cli.client;
+
+import dev.finterm.common.ApiModels.*;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ssl.SslBundles;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
+
+import java.net.http.HttpClient;
+
+@Service
+public class FinApiClient {
+    private final RestClient client;
+    private String jwtToken;
+
+    public FinApiClient(
+            RestClient.Builder builder,
+            SslBundles sslBundles,
+            @Value("${finterm.server-url:https://localhost:8443}") String baseUrl) {
+        var httpBuilder = HttpClient.newBuilder();
+        try {
+            var sslContext = sslBundles.getBundle("finterm-client").createSslContext();
+            httpBuilder.sslContext(sslContext);
+        } catch (Exception ignored) {
+            // Usa CA padrão do sistema em produção (Let's Encrypt / OpenSSL público)
+        }
+        this.client = builder
+                .baseUrl(baseUrl)
+                .requestFactory(new JdkClientHttpRequestFactory(httpBuilder.build()))
+                .build();
+    }
+
+    public AuthResponse login(String email, String password) {
+        var res = client.post().uri("/api/v1/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new AuthRequest(null, email, password))
+                .retrieve().body(AuthResponse.class);
+        this.jwtToken = res != null ? res.token() : null;
+        return res;
+    }
+
+    public AuthResponse register(String name, String email, String password) {
+        var res = client.post().uri("/api/v1/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new AuthRequest(name, email, password))
+                .retrieve().body(AuthResponse.class);
+        this.jwtToken = res != null ? res.token() : null;
+        return res;
+    }
+
+    public DashboardDto dashboard() {
+        return client.get().uri("/api/v1/dashboard")
+                .header("Authorization", "Bearer " + jwtToken)
+                .retrieve().body(DashboardDto.class);
+    }
+
+    public AccountDto createAccount(CreateAccountRequest req) {
+        return client.post().uri("/api/v1/accounts")
+                .header("Authorization", "Bearer " + jwtToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(req)
+                .retrieve().body(AccountDto.class);
+    }
+
+    public TransactionDto createTransaction(CreateTransactionRequest req) {
+        return client.post().uri("/api/v1/transactions")
+                .header("Authorization", "Bearer " + jwtToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(req)
+                .retrieve().body(TransactionDto.class);
+    }
+}
+fin-cli/src/main/java/dev/finterm/cli/tui/FinTermApp.java
+Java
+package dev.finterm.cli.tui;
+
+import dev.finterm.cli.client.FinApiClient;
+import dev.finterm.common.ApiModels.*;
+import dev.tamboui.layout.Constraint;
+import dev.tamboui.style.Color;
+import dev.tamboui.toolkit.app.ToolkitApp;
+import dev.tamboui.toolkit.element.Element;
+import dev.tamboui.toolkit.event.EventResult;
+import dev.tamboui.tui.TuiConfig;
+import dev.tamboui.tui.event.KeyCode;
+import dev.tamboui.tui.event.KeyEvent;
+import dev.tamboui.widgets.input.TextInputState;
+import org.springframework.stereotype.Component;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.text.NumberFormat;
+import java.time.LocalDate;
+import java.util.Locale;
+
+import static dev.tamboui.toolkit.Toolkit.*;
+
+@Component
+public class FinTermApp extends ToolkitApp {
+    private static final Locale PT_BR = Locale.forLanguageTag("pt-BR");
+
+    private final FinApiClient api;
+
+    // Estados persistentes (obrigatório manter fora do render() para foco/cursor estáveis)
+    private final TextInputState loginName = new TextInputState();
+    private final TextInputState loginEmail = new TextInputState();
+    private final TextInputState loginPass = new TextInputState();
+
+    private final TextInputState txCategory = new TextInputState();
+    private final TextInputState txDesc = new TextInputState();
+    private final TextInputState txAmount = new TextInputState();
+    private final TextInputState accName = new TextInputState();
+
+    private boolean authenticated = false;
+    private boolean registerMode = false;
+    private int activeTab = 0; // 0: Dashboard, 1: Lançamentos, 2: Novo, 3: Contas
+    private String txType = "DESPESA";
+    private String userName = "";
+    private String statusMsg = "Conecte-se ao servidor seguro HTTPS/TLS";
+    private DashboardDto dashboard;
+
+    public FinTermApp(FinApiClient api) {
+        this.api = api;
+    }
+
+    @Override
+    protected TuiConfig configure() {
+        return TuiConfig.builder().mouseCapture(true).bracketedPaste(true).build();
+    }
+
+    @Override
+    protected Element render() {
+        if (!authenticated) {
+            return renderAuthScreen();
+        }
+        return column(
+                renderHeader(),
+                renderBody(),
+                renderFooter()
+        ).fill().id("app-root").onKeyEvent(this::handleGlobalKeys);
+    }
+
+    private Element renderAuthScreen() {
+        return column(
+                spacer(),
+                panel("FinTerm • Acesso Seguro (HTTPS / OpenSSL)",
+                        text(registerMode ? "Criar Nova Conta" : "Entrar na Sua Conta").bold().cyan(),
+                        text(" "),
+                        registerMode
+                                ? textInput(loginName).id("login-name").title("Nome").placeholder("Seu nome").rounded()
+                                : text(" "),
+                        textInput(loginEmail).id("login-email").title("E-mail").placeholder("voce@email.com").rounded(),
+                        textInput(loginPass).id("login-pass").title("Senha").placeholder("••••••").rounded()
+                                .onSubmit(this::submitAuth),
+                        text(" "),
+                        text(statusMsg).yellow(),
+                        text("[Enter] Confirmar   [F2] Alternar Login/Cadastro   [Esc] Sair").dim()
+                ).rounded().borderColor(Color.CYAN),
+                spacer()
+        ).fill().id("auth-root").onKeyEvent(this::handleAuthKeys);
+    }
+
+    private Element renderHeader() {
+        return panel("FinTerm • " + userName + " • [TLS/OpenSSL Ativo]",
+                tabs("Visão Geral [F1]", "Lançamentos [F2]", "+ Novo [F3]", "Contas [F4]")
+                        .selected(activeTab)
+                        .highlightColor(Color.CYAN)
+        ).rounded().borderColor(Color.CYAN).length(4);
+    }
+
+    private Element renderBody() {
+        if (dashboard == null) {
+            return panel("Carregando", text("Sincronizando dados...").cyan()).rounded().fill();
+        }
+        return switch (activeTab) {
+            case 0 -> renderDashboard();
+            case 1 -> renderTransactionsTab();
+            case 2 -> renderNewTransactionTab();
+            default -> renderAccountsTab();
+        };
+    }
+
+    private Element renderDashboard() {
+        double ratio = 0.0;
+        if (dashboard.monthIncome().compareTo(BigDecimal.ZERO) > 0) {
+            ratio = Math.min(1.0, dashboard.monthExpense()
+                    .divide(dashboard.monthIncome(), 4, RoundingMode.HALF_UP).doubleValue());
+        }
+        return column(
+                row(
+                        panel("Saldo Total", text(brl(dashboard.totalBalance())).bold().cyan()).rounded().fill(),
+                        panel("Entradas (Mês)", text("+ " + brl(dashboard.monthIncome())).bold().green()).rounded().fill(),
+                        panel("Saídas (Mês)", text("- " + brl(dashboard.monthExpense())).bold().red()).rounded().fill()
+                ).length(5),
+                gauge(ratio)
+                        .label(String.format("Comprometimento da renda mensal: %.1f%%", ratio * 100))
+                        .gaugeColor(ratio > 0.85 ? Color.RED : Color.GREEN)
+                        .title("Saúde do Orçamento")
+                        .rounded()
+                        .length(3),
+                buildTxTable("Últimos Lançamentos", 8).fill()
+        ).fill();
+    }
+
+    private Element renderTransactionsTab() {
+        return buildTxTable("Todos os Lançamentos Recentes", 25).fill();
+    }
+
+    private Element renderNewTransactionTab() {
+        String defaultAcc = dashboard.accounts().isEmpty() ? "-" : dashboard.accounts().getFirst().name();
+        return panel("Novo Lançamento (Conta: " + defaultAcc + ")",
+                text("Tipo atual: " + txType + "  (pressione [F6] para alternar DESPESA / RECEITA)")
+                        .bold().fg("RECEITA".equals(txType) ? Color.GREEN : Color.RED),
+                textInput(txCategory).id("tx-cat").title("Categoria").placeholder("Ex: Alimentação, Salário").rounded(),
+                textInput(txDesc).id("tx-desc").title("Descrição").placeholder("Ex: Supermercado").rounded(),
+                textInput(txAmount).id("tx-amt").title("Valor (R$)").placeholder("Ex: 150.50").rounded()
+                        .onSubmit(this::submitTransaction),
+                text(" "),
+                text("Pressione [Enter] no campo Valor para salvar").dim()
+        ).rounded().fill();
+    }
+
+    private Element renderAccountsTab() {
+        var tbl = table()
+                .header("ID", "Nome da Conta", "Tipo", "Saldo")
+                .widths(Constraint.length(6), Constraint.fill(), Constraint.length(14), Constraint.length(18))
+                .title("Suas Contas")
+                .rounded();
+        for (var acc : dashboard.accounts()) {
+            tbl.row(String.valueOf(acc.id()), acc.name(), acc.type(), brl(acc.balance()));
+        }
+        return column(
+                tbl.fill(),
+                panel("Adicionar Nova Conta",
+                        textInput(accName).id("acc-name").title("Nome da Conta").placeholder("Ex: Nubank, Reserva").rounded()
+                                .onSubmit(this::submitAccount)
+                ).rounded().length(5)
+        ).fill();
+    }
+
+    private Element buildTxTable(String title, int limit) {
+        var tbl = table()
+                .header("Data", "Tipo", "Categoria", "Descrição", "Valor")
+                .widths(Constraint.length(12), Constraint.length(9), Constraint.percentage(20), Constraint.fill(), Constraint.length(16))
+                .title(title)
+                .rounded();
+        dashboard.recentTransactions().stream().limit(limit).forEach(tx ->
+                tbl.row(tx.date().toString(), tx.type(), tx.category(), tx.description(), brl(tx.amount()))
+        );
+        return tbl;
+    }
+
+    private Element renderFooter() {
+        return panel(
+                row(
+                        text(statusMsg).yellow(),
+                        spacer(),
+                        text("[Tab] Campos  [F1-F4] Abas  [F5] Atualizar  [Esc] Sair").dim()
+                )
+        ).rounded().length(3);
+    }
+
+    private EventResult handleAuthKeys(KeyEvent e) {
+        if (e.code() == KeyCode.ESCAPE) {
+            quit();
+            return EventResult.HANDLED;
+        }
+        if (e.code() == KeyCode.F2) {
+            registerMode = !registerMode;
+            statusMsg = registerMode ? "Modo Cadastro ativo" : "Modo Login ativo";
+            return EventResult.HANDLED;
+        }
+        return EventResult.UNHANDLED;
+    }
+
+    private EventResult handleGlobalKeys(KeyEvent e) {
+        return switch (e.code()) {
+            case ESCAPE -> { quit(); yield EventResult.HANDLED; }
+            case F1 -> { activeTab = 0; yield EventResult.HANDLED; }
+            case F2 -> { activeTab = 1; yield EventResult.HANDLED; }
+            case F3 -> { activeTab = 2; yield EventResult.HANDLED; }
+            case F4 -> { activeTab = 3; yield EventResult.HANDLED; }
+            case F5 -> { refreshDashboard(); yield EventResult.HANDLED; }
+            case F6 -> {
+                txType = "DESPESA".equals(txType) ? "RECEITA" : "DESPESA";
+                yield EventResult.HANDLED;
+            }
+            default -> EventResult.UNHANDLED;
+        };
+    }
+
+    private void submitAuth() {
+        try {
+            var res = registerMode
+                    ? api.register(loginName.text(), loginEmail.text(), loginPass.text())
+                    : api.login(loginEmail.text(), loginPass.text());
+            if (res != null) {
+                authenticated = true;
+                userName = res.name();
+                refreshDashboard();
+                statusMsg = "Conectado com sucesso!";
+            }
+        } catch (Exception ex) {
+            statusMsg = "Erro: " + ex.getMessage();
+        }
+    }
+
+    private void refreshDashboard() {
+        try {
+            dashboard = api.dashboard();
+            statusMsg = "Atualizado às " + java.time.LocalTime.now().withNano(0);
+        } catch (Exception ex) {
+            statusMsg = "Falha ao atualizar: " + ex.getMessage();
+        }
+    }
+
+    private void submitTransaction() {
+        if (dashboard == null || dashboard.accounts().isEmpty()) return;
+        try {
+            BigDecimal val = new BigDecimal(txAmount.text().replace(",", ".").trim());
+            Long accountId = dashboard.accounts().getFirst().id();
+            api.createTransaction(new CreateTransactionRequest(
+                    accountId, txType, txCategory.text(), txDesc.text(), val, LocalDate.now()
+            ));
+            txCategory.clear();
+            txDesc.clear();
+            txAmount.clear();
+            refreshDashboard();
+            activeTab = 0;
+            statusMsg = "Lançamento salvo!";
+        } catch (Exception ex) {
+            statusMsg = "Valor inválido ou erro de rede: " + ex.getMessage();
+        }
+    }
+
+    private void submitAccount() {
+        if (accName.text().isBlank()) return;
+        try {
+            api.createAccount(new CreateAccountRequest(accName.text(), "CORRENTE", BigDecimal.ZERO));
+            accName.clear();
+            refreshDashboard();
+            statusMsg = "Conta criada!";
+        } catch (Exception ex) {
+            statusMsg = "Erro ao criar conta: " + ex.getMessage();
+        }
+    }
+
+    private String brl(BigDecimal value) {
+        return NumberFormat.getCurrencyInstance(PT_BR).format(value == null ? BigDecimal.ZERO : value);
+    }
+}
+Como Rodar Agora e Publicar no Git
+Gerar os certificados OpenSSL (para teste local com TLS real):
+Bash
+chmod +x scripts/*.sh
+./scripts/gen-tls-certs.sh
+Subir o servidor (fin-server) em HTTPS (porta 8443):
+Bash
+mvn -pl fin-server -am spring-boot:run
+Abrir o terminal cliente (fin-cli) em outra aba (Windows, Mac ou Linux):
+Bash
+mvn -pl fin-cli -am spring-boot:run
+(Para conectar a um servidor na nuvem com HTTPS porta 443: FINTERM_URL=https://api.seudominio.com java -jar fin-cli/target/fin-cli-0.1.0-SNAPSHOT.jar)
+Inicializar e subir no Git Flow:
+Bash
+./scripts/init-gitflow.sh   # ou .\scripts\init-gitflow.ps1 no Windows
+git remote add origin https://github.com/SEU_USUARIO/finterm.git
+git push -u origin main develop feature/mvp-core
+Se quiser, o próximo passo natural no nosso Git Flow é abrirmos a feature/graficos-e-orcamentos (para editar/excluir lançamentos com tecla Del, selecionar qual conta usar no formulário, definir tetos de gastos por categoria e configurar o GraalVM Native Image para gerar .exe/binário sem precisar de Java na estação). Quer seguir com essa branch?
