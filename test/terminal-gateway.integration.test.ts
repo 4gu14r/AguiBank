@@ -174,7 +174,7 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
     );
     assert.match(
       terminalOutput,
-      new RegExp(`${ESC}\\\\[\\\\d+;1H\\\\x1b\\\\[2K`),
+      new RegExp(String.raw`${ESC}\\[\\d+;1H${ESC}\\[2K`),
       'subsequent TUI redraws should update changed rows instead of clearing the whole screen',
     );
     client.write('\u001bOQ');
