@@ -139,6 +139,14 @@ node "$env:TEMP\finterm-connect.mjs" $FinTermHost $FinTermPort --insecure
 
 **--insecure** é somente para o certificado autoassinado de desenvolvimento. Em produção, use certificado confiável e retire essa opção.
 
+Em Linux, macOS ou WSL, o mesmo cliente pode ser iniciado sem clonar o repositório:
+
+~~~bash
+curl -fsSL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -o /tmp/finterm-connect.mjs
+node /tmp/finterm-connect.mjs seu-host-publico 13037 --insecure
+~~~
+
+
 ## 6. Certificado de desenvolvimento
 
 O comando **npm run tls:generate** executa o script **scripts/generate-dev-cert.sh** e cria um certificado autoassinado de 30 dias para **localhost**.
