@@ -191,7 +191,7 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
       5_000,
       'FinTerm TUI to redraw after a terminal resize',
     );
-    client.write('0\r');
+    client.write('\u001b');
     await waitUntil(
       () => terminalOutput.includes('\u001b[?1049l'),
       5_000,
