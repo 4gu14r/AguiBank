@@ -65,30 +65,100 @@ async function apiRequest(route, { method = 'GET', body, token } = {}) {
   return data;
 }
 
+function terminalAscii(value) {
+  return String(value ?? '')
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[^\x20-\x7E]/g, '?');
+}
+
+function stripAnsi(value) {
+  return String(value).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
+}
+
+function clipAnsi(value, maxWidth) {
+  const input = String(value ?? '');
+  let output = '';
+  let visible = 0;
+  let index = 0;
+
+  while (index < input.length && visible < maxWidth) {
+    if (input.charCodeAt(index) === 0x1b) {
+      const match = input.slice(index).match(/^\x1b\[[0-?]*[ -/]*[@-~]/);
+      if (match) {
+        output += match[0];
+        index += match[0].length;
+        continue;
+      }
+    }
+
+    const character = terminalAscii(input[index]);
+    if (visible + character.length > maxWidth) break;
+    output += character;
+    visible += character.length;
+    index += 1;
+  }
+
+  if (index < input.length && /\x1b\[[0-9;]*m/.test(input)) {
+    output += ANSI.reset;
+  }
+  return output;
+}
+
 function padRight(str, len) {
-  const s = String(str ?? '');
-  if (s.length >= len) return s.slice(0, Math.max(0, len - 1)) + (len > 1 ? '…' : '');
-  return s + ' '.repeat(len - s.length);
+  const safe = terminalAscii(str);
+  if (safe.length >= len) return safe.slice(0, Math.max(0, len - 1)) + (len > 1 ? '.' : '');
+  return safe + ' '.repeat(len - safe.length);
 }
 
 function padLeft(str, len) {
-  const s = String(str ?? '');
-  if (s.length >= len) return s.slice(0, len);
-  return ' '.repeat(len - s.length) + s;
+  const safe = terminalAscii(str);
+  if (safe.length >= len) return safe.slice(-len);
+  return ' '.repeat(len - safe.length) + safe;
 }
 
 function box(title, lines, width, borderColor = ANSI.cyan) {
-  const inner = Math.max(30, width - 2);
-  const titleText = title ? ` ${title} ` : '';
-  const topDashes = Math.max(0, inner - 1 - titleText.length);
-  const top = `${borderColor}╭─${ANSI.bold}${titleText}${ANSI.reset}${borderColor}${'─'.repeat(topDashes)}╮${ANSI.reset}`;
-  const bottom = `${borderColor}╰${'─'.repeat(inner)}╯${ANSI.reset}`;
+  const totalWidth = Math.max(20, width);
+  const innerWidth = totalWidth - 2;
+  const contentWidth = innerWidth - 2;
+  const titleText = clipAnsi(` ${terminalAscii(title)} `, Math.max(1, innerWidth - 3));
+  const titleVisible = stripAnsi(titleText).length;
+  const top = `${borderColor}+-${ANSI.bold}${titleText}${ANSI.reset}${borderColor}${'-'.repeat(Math.max(0, innerWidth - 1 - titleVisible))}+${ANSI.reset}`;
+  const bottom = `${borderColor}+${'-'.repeat(innerWidth)}+${ANSI.reset}`;
   const body = lines.map((line) => {
-    const visible = line.replace(/\x1b\[[0-9;]*m/g, '');
-    const spaces = Math.max(0, inner - 2 - visible.length);
-    return `${borderColor}│${ANSI.reset} ${line}${' '.repeat(spaces)} ${borderColor}│${ANSI.reset}`;
+    const clipped = clipAnsi(line, contentWidth);
+    const visibleLength = stripAnsi(clipped).length;
+    const spaces = Math.max(0, contentWidth - visibleLength);
+    return `${borderColor}|${ANSI.reset} ${clipped}${' '.repeat(spaces)} ${borderColor}|${ANSI.reset}`;
   });
   return [top, ...body, bottom].join('\n');
+}
+
+function writeScreen(output, width, height, center = false) {
+  const screenWidth = Math.max(20, width);
+  const screenHeight = Math.max(8, height);
+  const allLines = output.join('\n').split('\n');
+  if (allLines[0] === ANSI.clear) allLines.shift();
+
+  let lines = allLines.map((line) => clipAnsi(line, screenWidth));
+
+  if (center) {
+    if (lines.length > screenHeight) lines = lines.slice(0, screenHeight);
+    const verticalSpace = Math.max(0, screenHeight - lines.length);
+    const topSpace = Math.floor(verticalSpace / 2);
+    lines = [
+      ...Array(topSpace).fill(''),
+      ...lines,
+      ...Array(verticalSpace - topSpace).fill(''),
+    ];
+  } else {
+    const footer = lines.slice(-2);
+    const body = lines.slice(0, -2).slice(0, Math.max(0, screenHeight - footer.length));
+    const fill = Math.max(0, screenHeight - body.length - footer.length);
+    lines = [...body, ...Array(fill).fill(''), ...footer];
+  }
+
+  process.stdout.write(ANSI.clear + lines.slice(0, screenHeight).join('\r\n'));
 }
 
 // --- One-shot CLI mode ---
@@ -100,13 +170,13 @@ async function runCliArgs(args) {
     console.log(`FinTerm CLI (${BASE_URL})
 Uso:
   node finterm.mjs                                      Inicia TUI interativa
-  node finterm.mjs register <nome> <email> <senha>      Cria conta e salva sessão
-  node finterm.mjs login <email> <senha>                Autentica e salva sessão
+  node finterm.mjs register <nome> <email> <senha>      Cria conta e salva sessao
+  node finterm.mjs login <email> <senha>                Autentica e salva sessao
   node finterm.mjs dashboard                            Mostra resumo financeiro
-  node finterm.mjs accounts                             Lista contas bancárias
+  node finterm.mjs accounts                             Lista contas bancarias
   node finterm.mjs account-add <nome> [tipo] [saldo]    Cria nova conta
   node finterm.mjs add <TIPO> <contaId> <cat> <desc> <valor> [YYYY-MM-DD]
-  node finterm.mjs del <lancamentoId>                   Exclui lançamento
+  node finterm.mjs del <lancamentoId>                   Exclui lancamento
   node finterm.mjs budget <categoria> <teto>            Define teto mensal`);
     return;
   }
@@ -134,13 +204,13 @@ Uso:
   }
 
   if (!saved?.token) {
-    console.error('Não autenticado. Execute: node finterm.mjs login <email> <senha>');
+    console.error('Nao autenticado. Execute: node finterm.mjs login <email> <senha>');
     process.exit(1);
   }
 
   if (cmd === 'dashboard') {
     const d = await apiRequest('/api/v1/dashboard', { token: saved.token });
-    console.log(`Saldo Total: ${brl(d.totalBalance)} | Entradas: +${brl(d.monthIncome)} | Saídas: -${brl(d.monthExpense)}`);
+    console.log(`Saldo Total: ${brl(d.totalBalance)} | Entradas: +${brl(d.monthIncome)} | Saidas: -${brl(d.monthExpense)}`);
     for (const tx of d.recentTransactions.slice(0, 10)) {
       console.log(`${tx.date} | ${tx.type.padEnd(7)} | ${tx.accountName} | ${tx.category} | ${tx.description} | ${brl(tx.amount)}`);
     }
@@ -180,7 +250,7 @@ Uso:
         date,
       },
     });
-    console.log(`Lançamento #${tx.id} salvo: ${tx.type} ${brl(tx.amount)} (${tx.category})`);
+    console.log(`Lancamento #${tx.id} salvo: ${tx.type} ${brl(tx.amount)} (${tx.category})`);
     return;
   }
 
@@ -189,7 +259,7 @@ Uso:
       method: 'DELETE',
       token: saved.token,
     });
-    console.log(`Lançamento #${args[1]} excluído.`);
+    console.log(`Lancamento #${args[1]} excluido.`);
     return;
   }
 
@@ -247,24 +317,22 @@ async function runInteractiveTui() {
     if (!state.token) return;
     try {
       state.dashboard = await apiRequest('/api/v1/dashboard', { token: state.token });
-      state.status = `Sincronizado às ${new Date().toLocaleTimeString('pt-BR')}`;
+      state.status = `Sincronizado as ${new Date().toLocaleTimeString('pt-BR')}`;
     } catch (err) {
       state.status = `Erro: ${err.message}`;
-      if (String(err.message).includes('401') || String(err.message).includes('Sessão')) {
+      if (String(err.message).includes('401') || String(err.message).includes('Sessao')) {
         state.token = null;
       }
     }
   }
 
   function render() {
-    const w = Math.max(72, Math.min(110, process.stdout.columns || 82));
+    const w = Math.max(20, process.stdout.columns || 80);
+    const h = Math.max(8, process.stdout.rows || 24);
     const out = [ANSI.clear];
 
     if (!state.token && state.authMenu) {
       const menu = [
-        `${ANSI.bold}${ANSI.cyan}================================${ANSI.reset}`,
-        `${ANSI.bold}${ANSI.cyan}             FINTERM${ANSI.reset}`,
-        `${ANSI.bold}${ANSI.cyan}================================${ANSI.reset}`,
         '',
         '1) Login',
         '2) Registrar',
@@ -274,8 +342,8 @@ async function runInteractiveTui() {
         '',
         `${ANSI.dim}[Digite 1, 2 ou 0 e pressione Enter]${ANSI.reset}`,
       ];
-      out.push(menu.join('\n'));
-      process.stdout.write(out.join('\n') + '\n');
+      out.push(box('FINTERM', menu, w));
+      writeScreen(out, w, h, true);
       return;
     }
 
@@ -283,7 +351,7 @@ async function runInteractiveTui() {
       const modeTitle = state.registerMode ? 'Criar Nova Conta' : 'Entrar na Sua Conta';
       const f = (idx, label, val, mask = false) => {
         const active = state.authFocus === idx;
-        const shown = mask ? '•'.repeat(val.length) : val;
+        const shown = mask ? '*'.repeat(val.length) : val;
         const prefix = active ? `${ANSI.cyan}> ${ANSI.bold}` : '  ';
         return `${prefix}${padRight(label + ':', 10)} ${shown}${active ? '_' : ''}${ANSI.reset}`;
       };
@@ -297,18 +365,18 @@ async function runInteractiveTui() {
       lines.push('');
       lines.push(`${ANSI.yellow}${state.status}${ANSI.reset}`);
       lines.push(`${ANSI.dim}[Tab] Campos  [Enter] Confirmar  [F2] Login/Cadastro  [Esc] Sair${ANSI.reset}`);
-      out.push(box('FinTerm • Acesso HTTPS/TLS', lines, w));
-      process.stdout.write(out.join('\n') + '\n');
+      out.push(box('FinTerm - Access TLS', lines, w));
+      writeScreen(out, w, h, true);
       return;
     }
 
-    const tabs = ['[F1] Visão Geral', '[F2] Lançamentos', '[F3] + Novo', '[F4] Contas']
+    const tabs = ['[F1] Visao Geral', '[F2] Lancamentos', '[F3] + Novo', '[F4] Contas']
       .map((label, i) => (i === state.activeTab ? `${ANSI.bgCyan}${ANSI.bold} ${label} ${ANSI.reset}` : ` ${label} `))
       .join('  ');
 
     out.push(
       box(
-        `FinTerm ── ${state.userName} ── [● HTTPS]`,
+        `FinTerm -- ${state.userName} -- [o HTTPS]`,
         [tabs],
         w,
       ),
@@ -323,7 +391,7 @@ async function runInteractiveTui() {
         box(
           'Resumo Financeiro',
           [
-            `${ANSI.cyan}${ANSI.bold}Saldo Total: ${brl(d.totalBalance)}${ANSI.reset}   ${ANSI.green}Entradas: + ${brl(d.monthIncome)}${ANSI.reset}   ${ANSI.red}Saídas: - ${brl(d.monthExpense)}${ANSI.reset}`,
+            `${ANSI.cyan}${ANSI.bold}Saldo Total: ${brl(d.totalBalance)}${ANSI.reset}   ${ANSI.green}Entradas: + ${brl(d.monthIncome)}${ANSI.reset}   ${ANSI.red}Saidas: - ${brl(d.monthExpense)}${ANSI.reset}`,
           ],
           w,
         ),
@@ -333,48 +401,48 @@ async function runInteractiveTui() {
       const pct = d.monthIncome > 0 ? (d.monthExpense / d.monthIncome) * 100 : d.monthExpense > 0 ? 100 : 0;
       const barWidth = Math.max(16, Math.min(40, cardW));
       const filled = Math.round(ratio * barWidth);
-      const bar = `${ratio > 0.85 ? ANSI.red : ANSI.green}${'█'.repeat(filled)}${ANSI.dim}${'░'.repeat(barWidth - filled)}${ANSI.reset}`;
+      const bar = `${ratio > 0.85 ? ANSI.red : ANSI.green}${'#'.repeat(filled)}${ANSI.dim}${'.'.repeat(barWidth - filled)}${ANSI.reset}`;
       out.push(
         box(
-          'Saúde do Orçamento',
+          'Saude do Orcamento',
           [`Gastos / Entradas (${pct.toFixed(1)}%) [${bar}]`],
           w,
         ),
       );
 
       const txLines = [
-        `${ANSI.bold}${padRight('Data', 11)} │ ${padRight('Tipo', 8)} │ ${padRight('Categoria', 14)} │ ${padRight('Descrição', Math.max(14, w - 62))} │ ${padLeft('Valor', 14)}${ANSI.reset}`,
+        `${ANSI.bold}${padRight('Data', 11)} | ${padRight('Tipo', 8)} | ${padRight('Categoria', 14)} | ${padRight('Descricao', Math.max(14, w - 62))} | ${padLeft('Valor', 14)}${ANSI.reset}`,
       ];
       if (d.recentTransactions.length === 0) {
-        txLines.push(`${ANSI.dim}Nenhum lançamento registrado. Pressione [F3] para criar o primeiro.${ANSI.reset}`);
+        txLines.push(`${ANSI.dim}Nenhum lancamento registrado. Pressione [F3] para criar o primeiro.${ANSI.reset}`);
       } else {
         for (const tx of d.recentTransactions.slice(0, 8)) {
           const col = tx.type === 'RECEITA' ? ANSI.green : ANSI.red;
           const sign = tx.type === 'RECEITA' ? '+' : '-';
           txLines.push(
-            `${padRight(tx.date, 11)} │ ${col}${padRight(tx.type, 8)}${ANSI.reset} │ ${padRight(tx.category, 14)} │ ${padRight(tx.description, Math.max(14, w - 62))} │ ${col}${padLeft(`${sign} ${brl(tx.amount)}`, 14)}${ANSI.reset}`,
+            `${padRight(tx.date, 11)} | ${col}${padRight(tx.type, 8)}${ANSI.reset} | ${padRight(tx.category, 14)} | ${padRight(tx.description, Math.max(14, w - 62))} | ${col}${padLeft(`${sign} ${brl(tx.amount)}`, 14)}${ANSI.reset}`,
           );
         }
       }
-      out.push(box('Últimos Lançamentos', txLines, w));
+      out.push(box('Ultimos Lancamentos', txLines, w));
     } else if (state.activeTab === 1) {
       const txLines = [
-        `${ANSI.bold}  ${padRight('Data', 11)} │ ${padRight('Tipo', 8)} │ ${padRight('Conta', 14)} │ ${padRight('Descrição', Math.max(12, w - 68))} │ ${padLeft('Valor', 14)}${ANSI.reset}`,
+        `${ANSI.bold}  ${padRight('Data', 11)} | ${padRight('Tipo', 8)} | ${padRight('Conta', 14)} | ${padRight('Descricao', Math.max(12, w - 68))} | ${padLeft('Valor', 14)}${ANSI.reset}`,
       ];
       if (d.recentTransactions.length === 0) {
-        txLines.push(`${ANSI.dim}Nenhum lançamento encontrado.${ANSI.reset}`);
+        txLines.push(`${ANSI.dim}Nenhum lancamento encontrado.${ANSI.reset}`);
       } else {
         d.recentTransactions.slice(0, 15).forEach((tx, idx) => {
           const sel = idx === state.selectedTxIdx;
           const col = tx.type === 'RECEITA' ? ANSI.green : ANSI.red;
           const marker = sel ? `${ANSI.cyan}>${ANSI.reset}` : ' ';
           txLines.push(
-            `${marker} ${padRight(tx.date, 11)} │ ${col}${padRight(tx.type, 8)}${ANSI.reset} │ ${padRight(tx.accountName, 14)} │ ${padRight(tx.description, Math.max(12, w - 68))} │ ${col}${padLeft(brl(tx.amount), 14)}${ANSI.reset}`,
+            `${marker} ${padRight(tx.date, 11)} | ${col}${padRight(tx.type, 8)}${ANSI.reset} | ${padRight(tx.accountName, 14)} | ${padRight(tx.description, Math.max(12, w - 68))} | ${col}${padLeft(brl(tx.amount), 14)}${ANSI.reset}`,
           );
         });
       }
-      txLines.push(`${ANSI.dim}[↑/↓] Selecionar  [Del] Excluir lançamento selecionado${ANSI.reset}`);
-      out.push(box('Todos os Lançamentos', txLines, w));
+      txLines.push(`${ANSI.dim}[^/v] Selecionar  [Del] Excluir lancamento selecionado${ANSI.reset}`);
+      out.push(box('Todos os Lancamentos', txLines, w));
     } else if (state.activeTab === 2) {
       const acc = d.accounts[state.txAccountIdx] || d.accounts[0];
       const f = (idx, label, val) => {
@@ -384,23 +452,23 @@ async function runInteractiveTui() {
       const typeCol = state.txType === 'RECEITA' ? ANSI.green : ANSI.red;
       out.push(
         box(
-          'Novo Lançamento',
+          'Novo Lancamento',
           [
             `Tipo: ${typeCol}${ANSI.bold}${state.txType}${ANSI.reset}  ${ANSI.dim}([F6] alternar DESPESA / RECEITA)${ANSI.reset}`,
-            f(0, 'Conta', acc ? `${acc.name} (${brl(acc.balance)}) [←/→]` : '-'),
+            f(0, 'Conta', acc ? `${acc.name} (${brl(acc.balance)}) [<-/->]` : '-'),
             f(1, 'Categoria', state.txCat),
-            f(2, 'Descrição', state.txDesc),
+            f(2, 'Descricao', state.txDesc),
             f(3, 'Valor (R$)', state.txAmount),
             f(4, 'Data', state.txDate),
             '',
-            `${ANSI.dim}[Tab] Próximo campo  [Enter] Salvar lançamento${ANSI.reset}`,
+            `${ANSI.dim}[Tab] Proximo campo  [Enter] Salvar lancamento${ANSI.reset}`,
           ],
           w,
         ),
       );
     } else {
       const accLines = d.accounts.map(
-        (a) => `#${a.id} │ ${padRight(a.name, 24)} │ ${padRight(a.type, 13)} │ ${ANSI.cyan}${padLeft(brl(a.balance), 16)}${ANSI.reset}`,
+        (a) => `#${a.id} | ${padRight(a.name, 24)} | ${padRight(a.type, 13)} | ${ANSI.cyan}${padLeft(brl(a.balance), 16)}${ANSI.reset}`,
       );
       out.push(box('Suas Contas', accLines, w));
 
@@ -413,7 +481,7 @@ async function runInteractiveTui() {
           'Criar Conta / Definir Teto',
           [
             f(0, 'Nova Conta', state.accName),
-            f(1, 'Tipo [←/→]', ACCOUNT_TYPES[state.accTypeIdx]),
+            f(1, 'Tipo [<-/->]', ACCOUNT_TYPES[state.accTypeIdx]),
             f(2, 'Saldo Inicial', state.accBalance),
             f(3, 'Teto Categoria', state.budgetCat),
             f(4, 'Teto Valor', state.budgetLimit),
@@ -431,7 +499,7 @@ async function runInteractiveTui() {
       `${ANSI.dim} [Tab] Navegar  [F1-F4] Abas  [F5] Atualizar  [Esc] Sair${ANSI.reset}`,
     );
 
-    process.stdout.write(out.join('\n') + '\n');
+    writeScreen(out, w, h);
   }
 
   if (state.token) {
@@ -446,7 +514,16 @@ async function runInteractiveTui() {
   process.stdout.on('resize', render);
   render();
 
+  const resizeQueryTimer =
+    process.env.FINTERM_REMOTE_SESSION === '1'
+      ? setInterval(() => process.stdout.write('\x1b[18t'), 1500)
+      : undefined;
+  if (process.env.FINTERM_REMOTE_SESSION === '1') {
+    process.stdout.write('\x1b[18t');
+  }
+
   const cleanupAndExit = () => {
+    if (resizeQueryTimer) clearInterval(resizeQueryTimer);
     if (process.stdin.isTTY) process.stdin.setRawMode(false);
     process.stdout.off('resize', render);
     const restoreTerminal = ANSI.showCursor + ANSI.clear + ANSI.exitAltScreen;
@@ -588,7 +665,7 @@ async function runInteractiveTui() {
           });
           state.selectedTxIdx = Math.max(0, state.selectedTxIdx - 1);
           await refresh();
-          state.status = 'Lançamento excluído';
+          state.status = 'Lancamento excluido';
         } catch (err) {
           state.status = `Erro: ${err.message}`;
         }
@@ -635,7 +712,7 @@ async function runInteractiveTui() {
           state.txAmount = '';
           await refresh();
           state.activeTab = 0;
-          state.status = 'Lançamento salvo!';
+          state.status = 'Lancamento salvo!';
         } catch (err) {
           state.status = `Erro: ${err.message}`;
         }
