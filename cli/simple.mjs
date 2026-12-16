@@ -97,7 +97,7 @@ function createRpc(socket) {
   let buffer = '';
   let nextId = 1;
   let terminalQueryHandled = false;
-  const sizeQuery = '\\x1b[18t';
+  const sizeQuery = String.fromCharCode(27) + '[18t';
   const pending = new Map();
 
   const rejectAll = (error) => {
@@ -110,16 +110,22 @@ function createRpc(socket) {
 
   socket.on('data', (chunk) => {
     buffer += chunk.toString('utf8');
-    if (!ready) {
-      buffer = buffer.replace(SIMPLE_PREFACE, '');
-      buffer = buffer.replace('\x1b[18t', '');
-      ready = true;
+    if (!terminalQueryHandled) {
+      const queryIndex = buffer.indexOf(sizeQuery);
+      if (queryIndex >= 0) {
+        buffer = buffer.slice(0, queryIndex) + buffer.slice(queryIndex + sizeQuery.length);
+        terminalQueryHandled = true;
+      } else if (sizeQuery.startsWith(buffer) && buffer.length < sizeQuery.length) {
+        return;
+      } else {
+        terminalQueryHandled = true;
+      }
     }
-    let newline = buffer.indexOf('\n');
+    let newline = buffer.indexOf(String.fromCharCode(10));
     while (newline >= 0) {
       const line = buffer.slice(0, newline).trim();
       buffer = buffer.slice(newline + 1);
-      newline = buffer.indexOf('\n');
+      newline = buffer.indexOf(String.fromCharCode(10));
       if (!line) continue;
       try {
         const response = JSON.parse(line);
@@ -150,7 +156,7 @@ function createRpc(socket) {
       reject(new Error('O servidor demorou para responder.'));
     }, 20_000);
     pending.set(id, { resolve, reject, timer });
-    socket.write(`${JSON.stringify({ id, method, route, body, token })}\n`);
+    socket.write(`${JSON.stringify({ id, method, route, body, token })}${String.fromCharCode(10)}`);
   });
 }
 
