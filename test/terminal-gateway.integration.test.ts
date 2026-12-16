@@ -200,9 +200,8 @@ test('TLS gateway routes the interactive TUI and stock OpenSSL command shell', a
       oneKeyOutput.length < 500,
       `one keypress should send only a small changed-row update, got ${oneKeyOutput.length} characters`,
     );
-    assert.doesNotMatch(
-      oneKeyOutput,
-      `${ESC}[2J`,
+    assert.ok(
+      !oneKeyOutput.includes(`${ESC}[2J`),
       'typing one character should not clear the entire TUI',
     );
     assert.equal(Buffer.from(terminalOutput, 'utf8').some((byte) => byte > 0x7f), false, 'TUI output should be ASCII-safe');
