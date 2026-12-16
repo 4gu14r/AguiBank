@@ -108,44 +108,56 @@ Quando o gateway aceitar a conexão, ele mostrará o banner **FINTERM | BASIC TL
 
 Depois de cada comando, o shell limpa a tela antes de mostrar o resultado, mantendo a resposta atual em destaque.
 
-## 5. Conecte pela TUI no Windows
+## 5. Conecte pela TUI no Windows, CMD, Linux e WSL
 
-O cliente interativo é um único arquivo. No Windows, basta ter Node.js **24.12.0 ou superior**; não é preciso clonar o projeto, instalar npm ou baixar as dependências.
+A TUI atual é executada **localmente no seu computador**. Por isso, a digitação, a navegação e a atualização dos campos acontecem sem esperar a rede. A conexão TLS é usada apenas para chamadas à API quando o usuário autentica, consulta ou grava dados.
 
-Baixe o cliente:
+O cliente é composto por três arquivos e requer Node.js **24.12.0 ou superior**. Não é preciso clonar o projeto, instalar npm ou instalar dependências adicionais.
+
+### PowerShell
 
 ~~~powershell
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -OutFile "$env:TEMP\finterm-connect.mjs"
+$ClientDir = "$env:TEMP\finterm"
+New-Item -ItemType Directory -Force -Path $ClientDir | Out-Null
+
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -OutFile "$ClientDir\connect.mjs"
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/finterm.mjs" -OutFile "$ClientDir\finterm.mjs"
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/format.mjs" -OutFile "$ClientDir\format.mjs"
+
+node "$ClientDir\connect.mjs" seu-host-publico 13037 --insecure
 ~~~
 
-**No CMD.exe (Prompt de Comando)**, use a sintaxe própria do CMD:
+### CMD
+
+No Prompt de Comando, use a sintaxe própria do CMD:
 
 ~~~cmd
-curl.exe -fL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -o "%TEMP%\finterm-connect.mjs"
+mkdir "%TEMP%\finterm" 2>nul
+curl.exe -fL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -o "%TEMP%\finterm\connect.mjs"
+curl.exe -fL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/finterm.mjs" -o "%TEMP%\finterm\finterm.mjs"
+curl.exe -fL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/format.mjs" -o "%TEMP%\finterm\format.mjs"
+
 set "FINTERM_HOST=seu-host-publico"
 set "FINTERM_PORT=13037"
-node "%TEMP%\finterm-connect.mjs" %FINTERM_HOST% %FINTERM_PORT% --insecure
+node "%TEMP%\finterm\connect.mjs" %FINTERM_HOST% %FINTERM_PORT% --insecure
 ~~~
 
-Os comandos com **Invoke-WebRequest** e **$env:TEMP** são exclusivos do PowerShell. O CMD deve ser executado diretamente em um terminal interativo com suporte a ANSI/VT e entrada raw; o CMD dentro do Windows Terminal é recomendado. Terminais antigos, saídas redirecionadas e consoles de IDE podem não fornecer os recursos exigidos por uma TUI. Nesses ambientes, use o modo básico OpenSSL.
+O CMD dentro do **Windows Terminal** é a opção recomendada. O shell e o emulador de terminal são camadas diferentes: a aplicação precisa de TTY, entrada em modo raw e suporte a ANSI/VT. Consoles antigos, painéis de saída de IDE e sessões com entrada/saída redirecionada podem não oferecer esses recursos. Não existe uma TUI de tela cheia que funcione literalmente em todo programa de terminal; nesses ambientes, use o modo básico OpenSSL.
 
-Conecte ao hostname e à porta públicos:
-
-~~~powershell
-$FinTermHost = "seu-host-publico"
-$FinTermPort = 13037
-node "$env:TEMP\finterm-connect.mjs" $FinTermHost $FinTermPort --insecure
-~~~
-
-**--insecure** é somente para o certificado autoassinado de desenvolvimento. Em produção, use certificado confiável e retire essa opção.
-
-Em Linux, macOS ou WSL, o mesmo cliente pode ser iniciado sem clonar o repositório:
+### Linux, macOS e WSL
 
 ~~~bash
-curl -fsSL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -o /tmp/finterm-connect.mjs
-node /tmp/finterm-connect.mjs seu-host-publico 13037 --insecure
+mkdir -p /tmp/finterm
+curl -fsSL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/connect.mjs" -o /tmp/finterm/connect.mjs
+curl -fsSL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/finterm.mjs" -o /tmp/finterm/finterm.mjs
+curl -fsSL "https://raw.githubusercontent.com/4gu14r/AguiBank/main/cli/format.mjs" -o /tmp/finterm/format.mjs
+
+node /tmp/finterm/connect.mjs seu-host-publico 13037 --insecure
 ~~~
 
+A opção **--insecure** aceita o certificado autoassinado do ambiente de desenvolvimento. A conexão continua usando TLS, mas a identidade do servidor não é validada. Em produção, configure um certificado confiável e retire essa opção.
+
+Para atualizar o cliente, baixe novamente os três arquivos na mesma pasta antes de iniciar o FinTerm.
 
 ## 6. Certificado de desenvolvimento
 
