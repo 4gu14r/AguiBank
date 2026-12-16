@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import tls, { type TLSSocket } from 'node:tls';
+import test from 'node:test';
+
+async function reservePort(): Promise<number> {
+  const listener = net.createServer();
+  await new Promise<void>((resolve, reject) => {
+    listener.once('error', reject);
+    listener.listen(0, '127.0.0.1', resolve);
+  });
+  const address = listener.address();
+  if (!address || typeof address === 'string') {
+    throw new Error('Could not determine an ephemeral TCP port.');
+  }
+  const { port } = address;
+  await new Promise<void>((resolve, reject) => {
+    listener.close((error) => (error ? reject(error) : resolve()));
+  });
+  return port;
+}
+
+async function waitUntil(
+  predicate: () => boolean,
+  timeoutMs: number,
+  description: string,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  }
+  throw new Error(`Timed out waiting for ${description}.`);
+}
+
+async function stopChild(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  child.kill('SIGTERM');
+  await Promise.race([
+    exited,
+    new Promise((resolve) => setTimeout(resolve, 3_000)),
+  ]);
+  if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+}
+
+test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', async () => {
+  const temporaryDirectory = mkdtempSync(path.join(tmpdir(), 'finterm-gateway-test-'));
+  const keyPath = path.join(temporaryDirectory, 'key.pem');
+  const certificatePath = path.join(temporaryDirectory, 'cert.pem');
+  const keyGeneration = spawnSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-sha256',
+      '-nodes',
+      '-keyout',
+      keyPath,
+      '-out',
+      certificatePath,
+      '-days',
+      '1',
+      '-subj',
+      '/CN=localhost',
+      '-addext',
+      'subjectAltName=DNS:localhost',
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(
+    keyGeneration.status,
+    0,
+    `OpenSSL certificate generation failed: ${keyGeneration.stderr}`,
+  );
+
+  const apiPort = await reservePort();
+  const terminalPort = await reservePort();
+  const gateway = spawn(process.execPath, ['--import', 'tsx', 'terminal-server.ts'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      API_PORT: String(apiPort),
+      TERMINAL_HOST: '127.0.0.1',
+      TERMINAL_PORT: String(terminalPort),
+      TLS_KEY_PATH: keyPath,
+      TLS_CERT_PATH: certificatePath,
+      MAX_TERMINAL_SESSIONS: '2',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let gatewayLogs = '';
+  gateway.stdout?.setEncoding('utf8');
+  gateway.stderr?.setEncoding('utf8');
+  gateway.stdout?.on('data', (chunk: string) => {
+    gatewayLogs += chunk;
+  });
+  gateway.stderr?.on('data', (chunk: string) => {
+    gatewayLogs += chunk;
+  });
+
+  let client: TLSSocket | undefined;
+  try {
+    await waitUntil(
+      () => gatewayLogs.includes('FinTerm terminal gateway listening'),
+      15_000,
+      'TLS gateway startup',
+    );
+
+    client = tls.connect({
+      host: '127.0.0.1',
+      port: terminalPort,
+      servername: 'localhost',
+      rejectUnauthorized: false,
+    });
+    client.setEncoding('utf8');
+
+    let terminalOutput = '';
+    client.on('data', (chunk: string) => {
+      terminalOutput += chunk;
+    });
+
+    await waitUntil(
+      () => terminalOutput.includes('Escolha uma opcao:'),
+      10_000,
+      'FinTerm authentication menu',
+    );
+
+    assert.match(terminalOutput, /FINTERM/);
+    assert.match(terminalOutput, /1\) Login/);
+    assert.match(terminalOutput, /2\) Registrar/);
+    assert.match(terminalOutput, /0\) Sair/);
+    assert.ok(terminalOutput.includes('\u001b[?1049h'), 'alternate screen should be enabled');
+
+    client.write('0\r');
+    await waitUntil(
+      () => terminalOutput.includes('\u001b[?1049l'),
+      5_000,
+      'terminal alternate screen restoration',
+    );
+  } finally {
+    client?.destroy();
+    await stopChild(gateway);
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
