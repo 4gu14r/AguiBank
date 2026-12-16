@@ -29,7 +29,7 @@ const IDLE_TIMEOUT_MS = parsePositiveInteger(
 const PYTHON_EXECUTABLE = process.env.PYTHON_EXECUTABLE || 'python3';
 const PTY_BRIDGE = path.join(PROJECT_ROOT, 'terminal', 'pty_bridge.py');
 const ESC = String.fromCharCode(27);
-const RPC_PROTOCOL_PREFIX = 'FINTERM-RPC/1\\n';
+const RPC_PROTOCOL_PREFIX = 'FINTERM-RPC/1\n';
 const SIZE_RESPONSE = new RegExp(`${ESC}\\[8;(\\d{1,3});(\\d{1,3})t`, 'g');
 const SIZE_RESPONSE_COMPLETE = new RegExp(`${ESC}\\[8;\\d{1,3};\\d{1,3}t`);
 
