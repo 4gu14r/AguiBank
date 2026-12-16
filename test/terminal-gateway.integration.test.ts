@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
@@ -82,7 +82,8 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
   );
 
   const apiPort = await reservePort();
-  const terminalPort = await reservePort();
+  let terminalPort = await reservePort();
+  while (terminalPort === apiPort) terminalPort = await reservePort();
   const gateway = spawn(process.execPath, ['--import', 'tsx', 'terminal-server.ts'], {
     cwd: process.cwd(),
     env: {
