@@ -169,13 +169,13 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
     assert.ok(terminalOutput.includes('\\u001b[?1049h'), 'alternate screen should be enabled');
 
     // F2 switches to registration and back while the client is in raw mode.
-    client.write('\\u001bOQ');
+    client.write('\u001bOQ');
     await waitUntil(
       () => terminalOutput.includes('Criar Nova Conta'),
       3_000,
       'F2 to switch from login to registration',
     );
-    client.write('\\u001bOQ');
+    client.write('\u001bOQ');
     await waitUntil(
       () => terminalOutput.split('Entrar na Sua Conta').length > 2,
       3_000,
