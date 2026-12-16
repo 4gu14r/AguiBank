@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import tls, { TLSSocket } from 'node:tls';
-import { createConnectionRateLimiter, parsePositiveInteger } from './terminal/policy.mjs';
+import { createConnectionRateLimiter, parsePositiveInteger } from './terminal/policy.ts';
 
 const PROJECT_ROOT = process.cwd();
 const API_HOST = '127.0.0.1';
