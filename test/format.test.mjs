@@ -63,7 +63,12 @@ test('responsive tables keep every visible line within the configured width', ()
   for (const width of [60, 80, 120]) {
     const output = renderTable(columns, rows, width);
     const visibleLines = output.split('\n').map(stripAnsi);
-    assert.ok(visibleLines.every((line) => line.length <= width));
+    const overflowingLines = visibleLines.filter((line) => line.length > width);
+    assert.deepEqual(
+      overflowingLines.map((line) => ({ width, length: line.length, line })),
+      [],
+      `Report output exceeded the configured width.`,
+    );
     assert.ok(visibleLines.some((line) => line.includes('Aluguel')));
   }
 });
