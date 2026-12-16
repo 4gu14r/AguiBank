@@ -148,7 +148,7 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
 
     try {
       await waitUntil(
-        () => terminalOutput.includes('Escolha uma opcao:') && hasFullWidthBorder(120),
+        () => terminalOutput.includes('Entrar na Sua Conta') && hasFullWidthBorder(120),
         10_000,
         'FinTerm authentication menu at the detected terminal width',
       );
