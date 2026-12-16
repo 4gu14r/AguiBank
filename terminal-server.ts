@@ -106,9 +106,10 @@ const terminalServer = tls.createServer(
     let bridgeOutput = '';
     let pendingClientInput = '';
     let bufferedClientInput = '';
-    let columns = 100;
-    let rows = 32;
+    let columns = 80;
+    let rows = 24;
     let finalized = false;
+    let sizeNegotiated = false;
     let startTimer: NodeJS.Timeout | undefined;
 
     activeSockets.add(socket);
@@ -152,6 +153,7 @@ const terminalServer = tls.createServer(
         FINTERM_ROWS: String(rows),
         FINTERM_URL: `http://${API_HOST}:${API_PORT}`,
         FINTERM_REMOTE_SESSION: '1',
+        FINTERM_SIZE_QUERY: sizeNegotiated ? '1' : '0',
       };
 
       bridge = spawn(PYTHON_EXECUTABLE, ['-u', PTY_BRIDGE, process.execPath, cliPath, PROJECT_ROOT], {
@@ -257,6 +259,7 @@ const terminalServer = tls.createServer(
         ) {
           rows = reportedRows;
           columns = reportedColumns;
+          sizeNegotiated = true;
           if (bridge) {
             sendBridgeMessage({ type: 'resize', rows, cols: columns });
           }
