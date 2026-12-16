@@ -131,6 +131,24 @@ function box(title, lines, width, borderColor = ANSI.cyan) {
   return [top, ...body, bottom].join('\n');
 }
 
+function joinPanels(panels, widths, gap = 2) {
+  const blocks = panels.map((panel) => panel.split('\n'));
+  const height = Math.max(...blocks.map((block) => block.length));
+  const gapText = ' '.repeat(gap);
+  const lines = [];
+
+  for (let row = 0; row < height; row += 1) {
+    const parts = blocks.map((block, index) => {
+      const line = block[row] || '';
+      const visible = stripAnsi(line).length;
+      return line + ' '.repeat(Math.max(0, widths[index] - visible));
+    });
+    lines.push(parts.join(gapText));
+  }
+
+  return lines.join('\n');
+}
+
 function writeScreen(output, width, height, center = false) {
   const screenWidth = Math.max(20, width);
   const screenHeight = Math.max(8, height);
@@ -335,7 +353,7 @@ async function runInteractiveTui() {
   }
 
   function render() {
-    const w = Math.max(20, process.stdout.columns || 80);
+    const w = Math.max(60, Math.min(180, process.stdout.columns || 80));
     const h = Math.max(8, process.stdout.rows || 24);
     const out = [ANSI.clear];
 
@@ -378,20 +396,32 @@ async function runInteractiveTui() {
     if (!d) {
       out.push(box('Sincronizando', ['Carregando dados do servidor...'], w));
     } else if (state.activeTab === 0) {
-      const cardW = Math.floor((w - 2) / 3);
-      out.push(
-        box(
-          'Resumo Financeiro',
-          [
-            `${ANSI.cyan}${ANSI.bold}Saldo Total: ${brl(d.totalBalance)}${ANSI.reset}   ${ANSI.green}Entradas: + ${brl(d.monthIncome)}${ANSI.reset}   ${ANSI.red}Saidas: - ${brl(d.monthExpense)}${ANSI.reset}`,
-          ],
-          w,
-        ),
-      );
+      const cardGap = 2;
+      const cardWidth = Math.floor((w - cardGap * 2) / 3);
+      const cardWidths = [cardWidth, cardWidth, w - cardWidth * 2 - cardGap * 2];
+      const summaryCards = [
+        box('Saldo Total', [
+          `${ANSI.cyan}${ANSI.bold}${brl(d.totalBalance)}${ANSI.reset}`,
+          `${d.totalBalance < 0 ? 'Saldo negativo' : 'Saldo disponivel'}`,
+        ], cardWidths[0]),
+        box('Entradas (mes)', [
+          `${ANSI.green}${ANSI.bold}+ ${brl(d.monthIncome)}${ANSI.reset}`,
+          'Recebimentos no mes',
+        ], cardWidths[1], 'green'),
+        box('Saidas (mes)', [
+          `${ANSI.red}${ANSI.bold}- ${brl(d.monthExpense)}${ANSI.reset}`,
+          'Despesas no mes',
+        ], cardWidths[2], 'red'),
+      ];
+      if (w >= 90) {
+        out.push(joinPanels(summaryCards, cardWidths, cardGap));
+      } else {
+        out.push(...summaryCards);
+      }
 
       const ratio = d.monthIncome > 0 ? Math.min(1, d.monthExpense / d.monthIncome) : d.monthExpense > 0 ? 1 : 0;
       const pct = d.monthIncome > 0 ? (d.monthExpense / d.monthIncome) * 100 : d.monthExpense > 0 ? 100 : 0;
-      const barWidth = Math.max(16, Math.min(40, cardW));
+      const barWidth = Math.max(10, Math.min(32, w - 48));
       const filled = Math.round(ratio * barWidth);
       const bar = `${ratio > 0.85 ? ANSI.red : ANSI.green}${'#'.repeat(filled)}${ANSI.dim}${'.'.repeat(barWidth - filled)}${ANSI.reset}`;
       out.push(
