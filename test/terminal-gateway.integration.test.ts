@@ -228,7 +228,7 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
 
     const findSimpleResponse = (id: number) => {
       const line = simpleOutput
-        .split(/\\r?\\n/)
+        .split(String.fromCharCode(10))
         .map((part) => part.replace(`${ESC}[18t`, '').trim())
         .find((part) => part.includes(`"id":${id}`));
       return line ? JSON.parse(line) : null;
