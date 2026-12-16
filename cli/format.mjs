@@ -46,12 +46,14 @@ export function renderPanel(title, lines, width = terminalWidth(), tone = 'cyan'
   const heading = ` ${terminalText(title)} `;
   const top = `+-${heading}${'-'.repeat(Math.max(0, inner - heading.length - 1))}+`;
   const bottom = `+${'-'.repeat(inner)}+`;
-  const body = lines.flatMap((line) => String(line).split(/\r?\n/)).map((line) => {
-    const visible = stripAnsi(line);
+  const body = lines.flatMap((line) => String(line).split(String.fromCharCode(10))).map((line) => {
+    const visible = terminalText(stripAnsi(line).replace(/\\r$/, ''));
     const contentWidth = inner - 2;
-    const rendered = visible.length > contentWidth ? fit(visible, contentWidth) : line;
     const renderedWidth = Math.min(visible.length, contentWidth);
-    return `| ${rendered}${' '.repeat(Math.max(0, contentWidth - renderedWidth))} |`;
+    const clipped = fit(visible, contentWidth);
+    const style = line.match(/\\x1b\\[[0-9;]*m/)?.[0] || '';
+    return `| ${style}${clipped}${style ? ANSI.reset : ''}${' '.repeat(Math.max(0, contentWidth - renderedWidth))} |`;
+  });
   });
   return [
     color(top, tone),
