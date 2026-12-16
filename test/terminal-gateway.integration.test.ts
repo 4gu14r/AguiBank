@@ -167,6 +167,20 @@ test('TLS gateway serves the full-screen FinTerm login menu and exits cleanly', 
     assert.doesNotMatch(terminalOutput, /Escolha uma opcao/);
     assert.doesNotMatch(terminalOutput, /1\\) Login/);
     assert.ok(terminalOutput.includes('\\u001b[?1049h'), 'alternate screen should be enabled');
+
+    // F2 switches to registration and back while the client is in raw mode.
+    client.write('\\u001bOQ');
+    await waitUntil(
+      () => terminalOutput.includes('Criar Nova Conta'),
+      3_000,
+      'F2 to switch from login to registration',
+    );
+    client.write('\\u001bOQ');
+    await waitUntil(
+      () => terminalOutput.split('Entrar na Sua Conta').length > 1,
+      3_000,
+      'F2 to switch back to login',
+    );
     assert.equal(Buffer.from(terminalOutput, 'utf8').some((byte) => byte > 0x7f), false, 'TUI output should be ASCII-safe');
 
     requestedRows = 45;
