@@ -7,15 +7,16 @@ Este documento é a referência para quem precisa executar, entender, testar, ma
 O FinTerm oferece duas experiências de terminal sobre o mesmo servidor TLS:
 
 1. **Modo básico:** um cliente OpenSSL puro, com comandos de texto linha a linha.
-2. **Modo interativo:** um cliente Node.js que desenha uma TUI no terminal do usuário e encaminha teclado, redimensionamento e saída por TLS.
+2. **Modo interativo:** a TUI é executada e desenhada no computador do usuário. O cliente envia chamadas RPC por TLS somente quando precisa ler ou alterar dados.
 
 As duas experiências compartilham autenticação, API e armazenamento. O cliente interativo não precisa executar o servidor localmente: pode ser baixado como um único arquivo e conectar-se a um servidor remoto.
 
 ~~~text
                  CLIENTES REMOTOS
 ┌───────────────────────────────────────────────────────────┐
-│  PowerShell / Windows Terminal                             │
-│  Node.js + cli/connect.mjs                                  │
+│  CMD / PowerShell / Windows Terminal / Unix                │
+│  Node.js + connect.mjs + finterm.mjs + format.mjs           │
+│  TUI local: teclado e renderização sem round-trip por tecla │
 │            │                                               │
 │  OpenSSL s_client                                          │
 │  modo texto                                                │
@@ -36,8 +37,10 @@ As duas experiências compartilham autenticação, API e armazenamento. O client
 │       │                                                   │
 │       ├── OpenSSL → terminal/openssl-shell.ts              │
 │       │                                                   │
-│       └── TUI → terminal/pty_bridge.py                     │
-│                    └── cli/finterm.mjs                     │
+│       ├── TUI local → terminal/rpc-gateway.ts              │
+│       │                 └── API interna 127.0.0.1:3000     │
+│       │                                                   │
+│       └── Cliente legado → terminal/pty_bridge.py          │
 │                                                           │
 │  API Express interna: 127.0.0.1:3000                       │
 │       ├── autenticação / JWT                               │
@@ -48,17 +51,17 @@ As duas experiências compartilham autenticação, API e armazenamento. O client
 
 ### Como o gateway escolhe o modo?
 
-O cliente TUI envia uma resposta de tamanho de terminal logo após a conexão TLS. O gateway reconhece essa sequência e abre uma sessão PTY redimensionável.
+O cliente TUI atualizado envia o preâmbulo **FINTERM-RPC/1** logo após a conexão TLS. O gateway direciona essa sessão ao módulo **terminal/rpc-gateway.ts**, que encaminha somente rotas permitidas da API interna. O desenho da tela e o tratamento das teclas acontecem localmente.
 
-O OpenSSL não envia essa resposta. Quando ela não aparece, o gateway seleciona o shell de texto após uma janela curta de negociação.
+Clientes interativos antigos que enviam a resposta de tamanho de terminal continuam sendo encaminhados à ponte PTY legada.
 
-Não é necessário enviar um cabeçalho privado, JSON handshake ou prefixo especial no modo básico.
+O OpenSSL não envia nenhum preâmbulo do FinTerm. Quando nenhum protocolo é reconhecido, o gateway seleciona o shell de texto após uma janela curta de negociação. O modo básico continua usando diretamente o OpenSSL e não exige um handshake privado.
 
 ### Compatibilidade de terminais
 
-O cliente interativo depende de um terminal real (TTY), entrada em modo raw e suporte a sequências ANSI/VT. Isso inclui terminais modernos em Windows, macOS e Linux, como Windows Terminal com CMD ou PowerShell, consoles compatíveis, WSL, GNOME Terminal, Konsole e iTerm2.
+O cliente interativo local depende de um terminal real (TTY), entrada em modo raw e suporte a sequências ANSI/VT. Isso inclui terminais modernos em Windows, macOS e Linux, como Windows Terminal com CMD ou PowerShell, WSL, GNOME Terminal, Konsole e iTerm2.
 
-Não existe uma TUI de tela cheia que possa garantir o mesmo comportamento em **todo** shell, console legado, saída redirecionada ou painel de terminal de IDE. O shell (CMD, PowerShell, Bash) e o emulador de terminal são camadas diferentes. Quando o ambiente não fornece TTY, entrada raw ou ANSI/VT, o usuário deve usar o modo básico OpenSSL, que é orientado a linhas e muito mais tolerante.
+Não existe uma TUI de tela cheia que possa garantir o mesmo comportamento em **todo** shell, console legado, saída redirecionada ou painel de terminal de IDE. O shell (CMD, PowerShell, Bash) e o emulador de terminal são camadas diferentes. Quando o ambiente não fornece TTY, entrada raw ou ANSI/VT, o usuário deve usar o modo básico OpenSSL, que é orientado a linhas e mais tolerante.
 
 Os comandos de download e inicialização do cliente Windows são documentados separadamente para PowerShell e CMD em [Guia do Usuário](user-guide.md).
 
@@ -69,7 +72,7 @@ Os comandos de download e inicialização do cliente Windows são documentados s
 |---|---|
 | Node.js | **24.12.0 ou superior**. Servidor e cliente interativo. |
 | npm | Gerenciamento das dependências do projeto. |
-| Python | **3.9 ou superior**. Ponte PTY da experiência interativa no servidor. |
+| Python | **3.9 ou superior**. Ponte PTY para compatibilidade com clientes interativos antigos. |
 | OpenSSL | Geração do certificado de desenvolvimento e cliente do modo básico. |
 | Túnel TCP | Encaminha a porta pública para a porta TLS local 8443. |
 
@@ -263,8 +266,8 @@ As pastas **data/** e **certs/** são ignoradas pelo Git. Perder o segredo JWT p
 ~~~text
 AguiBank/
 ├── cli/
-│   ├── connect.mjs          # Cliente remoto TLS da TUI
-│   ├── finterm.mjs          # Interface interativa e comandos CLI
+│   ├── connect.mjs          # Inicializador do cliente interativo local
+│   ├── finterm.mjs          # TUI local, RPC TLS e comandos CLI
 │   ├── format.mjs           # Painéis, tabelas e relatórios
 │   └── format.d.mts         # Tipos para o módulo de formatação
 ├── docs/
@@ -294,7 +297,8 @@ AguiBank/
 - Carrega certificado e chave TLS.
 - Aceita clientes no gateway público.
 - Limita sessões concorrentes e novas conexões por IP.
-- Identifica se o cliente deseja o shell de texto ou uma sessão interativa.
+- Identifica o shell OpenSSL, o protocolo RPC do cliente local ou a sessão PTY de um cliente legado.
+- Limita o RPC a métodos e rotas da API interna; não funciona como proxy HTTP arbitrário.
 - Fecha os recursos da sessão ao desconectar ou atingir o limite de inatividade.
 
 ### Modo básico — terminal/openssl-shell.ts
@@ -307,11 +311,13 @@ AguiBank/
 
 ### Modo interativo — cli/connect.mjs e cli/finterm.mjs
 
-- **connect.mjs** abre a conexão TLS, encaminha teclado e saída e informa o tamanho do terminal.
-- **finterm.mjs** desenha a TUI e implementa login, cadastro, formulários, seleção e atalhos.
-- O renderizador conserva o último quadro e envia somente as linhas que mudaram; ele faz um redesenho completo apenas na primeira pintura ou quando o tamanho do terminal muda. Isso reduz o volume de tráfego da TUI em conexões remotas, embora a latência de rede continue existindo.
+- **connect.mjs** valida os argumentos e inicia a aplicação local.
+- **finterm.mjs** desenha a TUI, interpreta as teclas e implementa login, cadastro, formulários, seleção e atalhos no computador do usuário.
+- **format.mjs** contém os componentes visuais compartilhados.
+- A conexão TLS usa mensagens JSON delimitadas por linha. O cliente mantém identificadores de requisição para associar cada resposta à operação correspondente.
+- A navegação, a digitação e a atualização dos campos são locais; apenas autenticação, leitura de dados e gravação de alterações atravessam a rede.
 - A TUI mantém uma sessão local em **~/.finterm-session.json** no computador cliente. O JWT tem validade de até 72 horas.
-- No servidor, a sessão interativa usa uma ponte PTY isolada por conexão.
+- A ponte PTY permanece disponível para compatibilidade com clientes interativos antigos.
 
 ### API — server.ts
 
