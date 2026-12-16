@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import tls, { TLSSocket } from 'node:tls';
 import { createConnectionRateLimiter, parsePositiveInteger } from './terminal/policy.ts';
+import { attachSimpleProtocol } from './terminal/simple-protocol.ts';
 
 const PROJECT_ROOT = process.cwd();
 const API_HOST = '127.0.0.1';
@@ -28,6 +29,7 @@ const PYTHON_EXECUTABLE = process.env.PYTHON_EXECUTABLE || 'python3';
 const PTY_BRIDGE = path.join(PROJECT_ROOT, 'terminal', 'pty_bridge.py');
 const ESC = String.fromCharCode(27);
 const SIZE_QUERY = `${ESC}[18t`;
+const SIMPLE_PREFACE = 'FINTERM-SIMPLE/1\\r\\n';
 const SIZE_RESPONSE = new RegExp(`${ESC}\\[8;(\\d{1,3});(\\d{1,3})t`, 'g');
 const SIZE_RESPONSE_COMPLETE = new RegExp(`${ESC}\\[8;\\d{1,3};\\d{1,3}t`);
 
@@ -112,6 +114,8 @@ const terminalServer = tls.createServer(
     let rows = 24;
     let finalized = false;
     let sizeNegotiated = false;
+    let mode: 'negotiating' | 'simple' | 'interactive' = 'negotiating';
+    let negotiationBuffer = '';
 
     activeSockets.add(socket);
     socket.setKeepAlive(true);
@@ -138,7 +142,8 @@ const terminalServer = tls.createServer(
     };
 
     const startBridge = () => {
-      if (bridge || finalized || socket.destroyed) return;
+      if (bridge || finalized || socket.destroyed || mode === 'simple') return;
+      mode = 'interactive';
       clearTimeout(startTimer);
 
       const sessionEnv: NodeJS.ProcessEnv = {
@@ -283,7 +288,39 @@ const terminalServer = tls.createServer(
       if (foundSize && !bridge) startBridge();
     };
 
-    socket.on('data', processClientData);
+    const onClientData = (chunk: Buffer) => {
+      if (mode === 'simple') return;
+      if (mode === 'interactive') {
+        processClientData(chunk);
+        return;
+      }
+
+      negotiationBuffer += chunk.toString('latin1');
+      if (
+        negotiationBuffer.length < SIMPLE_PREFACE.length &&
+        SIMPLE_PREFACE.startsWith(negotiationBuffer)
+      ) {
+        return;
+      }
+
+      if (negotiationBuffer.startsWith(SIMPLE_PREFACE)) {
+        const remainder = negotiationBuffer.slice(SIMPLE_PREFACE.length);
+        negotiationBuffer = '';
+        mode = 'simple';
+        clearTimeout(startTimer);
+        socket.off('data', onClientData);
+        attachSimpleProtocol(socket, `http://${API_HOST}:${API_PORT}`);
+        if (remainder) socket.emit('data', Buffer.from(remainder, 'latin1'));
+        return;
+      }
+
+      mode = 'interactive';
+      const initialInput = Buffer.from(negotiationBuffer, 'latin1');
+      negotiationBuffer = '';
+      processClientData(initialInput);
+    };
+
+    socket.on('data', onClientData);
 
     socket.on('timeout', () => {
       if (!socket.destroyed) {
