@@ -60,24 +60,42 @@ export function renderPanel(title, lines, width = terminalWidth(), tone = 'cyan'
 }
 
 export function renderTable(columns, rows, width = terminalWidth()) {
-  const available = Math.max(columns.length * 8, width - 4);
-  const base = columns.reduce((sum, column) => sum + column.width, 0);
+  if (!columns.length) return '';
+  const safeWidth = Math.max(60, width);
+  const overhead = columns.length * 3 + 1;
+  const cellSpace = Math.max(columns.length * 4, safeWidth - overhead);
+  const base = columns.reduce((sum, column) => sum + Math.max(1, column.width), 0);
   const widths = columns.map((column) =>
-    Math.max(6, Math.floor((column.width / base) * available)),
+    Math.max(4, Math.floor((Math.max(1, column.width) / base) * cellSpace)),
   );
-  const total = widths.reduce((sum, value) => sum + value, 0) + (columns.length - 1) * 3;
+  let difference = cellSpace - widths.reduce((sum, value) => sum + value, 0);
+  for (let index = widths.length - 1; difference > 0; index = (index - 1 + widths.length) % widths.length) {
+    widths[index] += 1;
+    difference -= 1;
+  }
+  while (difference < 0) {
+    const index = widths.findIndex((value) => value > 4);
+    if (index < 0) break;
+    widths[index] -= 1;
+    difference += 1;
+  }
+
   const divider = `+${widths.map((value) => '-'.repeat(value + 2)).join('+')}+`;
-  const row = (values, header = false) =>
+  const renderRow = (values, header = false) =>
     `| ${values.map((value, index) => {
       const align = columns[index].align || 'left';
       const cell = fit(value, widths[index], align);
       return header ? color(cell, 'bold') : cell;
     }).join(' | ')} |`;
-  const result = [color(divider, 'gray'), row(columns.map((column) => column.title), true), color(divider, 'gray')];
-  for (const values of rows) result.push(row(values));
+
+  const result = [
+    color(divider, 'gray'),
+    renderRow(columns.map((column) => column.title), true),
+    color(divider, 'gray'),
+  ];
+  for (const values of rows) result.push(renderRow(values));
   result.push(color(divider, 'gray'));
-  if (total > width) return result.map((line) => line.slice(0, width)).join('\n');
-  return result.join('\n');
+  return result.join('\\n');
 }
 
 export function renderHeader(title, subtitle = '') {
@@ -100,36 +118,37 @@ export function renderDashboard(dashboard, userName = '') {
   const filled = Math.round(ratio * barWidth);
   const bar = `[${'#'.repeat(filled)}${'.'.repeat(barWidth - filled)}]`;
   const transactions = dashboard.recentTransactions || [];
-  const rows = transactions.slice(0, 8).map((tx) => [
+  const transactionRows = transactions.slice(0, 8).map((tx) => [
     tx.date,
     tx.type,
     tx.category,
     tx.description,
     formatBRL(tx.amount),
   ]);
+  const accountLines = (dashboard.accounts || []).length
+    ? dashboard.accounts.map((account) =>
+        `#${account.id} ${fit(account.name, Math.min(28, width - 34))} ${fit(account.type, 14)} ${formatBRL(account.balance)}`,
+      )
+    : ['Nenhuma conta cadastrada.'];
+
   return [
     renderHeader('Resumo financeiro', userName ? `Bem-vindo, ${userName}` : 'Visao geral da sua vida financeira'),
     renderPanel('Indicadores do mes', [
-      `Saldo total     ${color(formatBRL(balance), balance < 0 ? 'red' : 'cyan')}`,
-      `Entradas        ${color(`+ ${formatBRL(income)}`, 'green')}`,
-      `Saidas          ${color(`- ${formatBRL(expense)}`, 'red')}`,
+      `Saldo total      ${color(formatBRL(balance), balance < 0 ? 'red' : 'cyan')}`,
+      `Entradas         ${color(`+ ${formatBRL(income)}`, 'green')}`,
+      `Saidas           ${color(`- ${formatBRL(expense)}`, 'red')}`,
       `Uso das entradas ${bar} ${(ratio * 100).toFixed(1)}%`,
     ], width),
-    renderPanel('Contas', (dashboard.accounts || []).length
-      ? (dashboard.accounts || []).map((account) =>
-          `#${account.id} ${fit(account.name, Math.min(28, width - 34))} ${fit(account.type, 14)} ${formatBRL(account.balance)}`,
-        )
-      : ['Nenhuma conta cadastrada.'], width, 'blue'),
-    renderPanel('Lancamentos recentes', [
-      rows.length ? renderTable([
-        { title: 'Data', width: 12 },
-        { title: 'Tipo', width: 10 },
-        { title: 'Categoria', width: 16 },
-        { title: 'Descricao', width: 30 },
-        { title: 'Valor', width: 16, align: 'right' },
-      ], rows, width - 4) : 'Nenhum lancamento registrado.',
-    ], width, 'cyan'),
-  ].join('\n\n');
+    renderPanel('Contas', accountLines, width, 'blue'),
+    color('Lancamentos recentes', 'bold'),
+    renderTable([
+      { title: 'Data', width: 12 },
+      { title: 'Tipo', width: 10 },
+      { title: 'Categoria', width: 16 },
+      { title: 'Descricao', width: 30 },
+      { title: 'Valor', width: 16, align: 'right' },
+    ], transactionRows, width),
+  ].join('\\n\\n');
 }
 
 export function renderAccounts(accounts) {
